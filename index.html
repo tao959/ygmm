@@ -1,0 +1,1441 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>阳光明妹 · 客户系统</title>
+<style>
+/* ==========================================================================
+   阳光明妹 客户系统 —— 单文件应用
+   --------------------------------------------------------------------------
+   一、数据层（localStorage）
+   -----------------------------------------------------
+   ygmm_pwd     : 登录密码（字符串，首次打开自动写入初始密码 ygmm666）
+   ygmm_login   : 登录状态（'1' 表示已登录，空表示未登录）
+   ygmm_customers : 客户数组，JSON 字符串。每条客户字段含义如下：
+        id          : 唯一标识（时间戳+随机数）
+        name        : 姓名（必填）
+        phone       : 电话（必填，11 位数字）
+        town        : 乡镇（必填，下拉选择）
+        address     : 详细地址（文本）
+        area        : 面积，单位 ㎡（数字）
+        floors      : 几层（数字）
+        approval    : 有无审批（已审批/办理中/未审批/不需要）
+        startTime   : 准备什么时候做（文本，如「2026年开春」）
+        budget      : 预算多少（文本，如「30-40万」）
+        intention   : 意向度 0-100（数字）
+        level       : 客户等级 S/A/B/C（S准确客户 A已加微信 B只问价 C明确不做）
+        isValid     : 客户状态（true=有效 false=无效，默认 true）
+        isSigned    : 是否签单（true=已签单 false=未签单，默认 false）
+        remark      : 备注（文本）
+        visits      : 回访记录数组 [{time, content, nextDate}]，按时间倒序展示
+        lastVisitTime: 最近回访时间（字符串）
+        createTime  : 创建时间（字符串）
+        updateTime  : 更新时间（字符串）
+
+   二、视图层（单页应用，四视图切换）
+   -----------------------------------------------------
+   视图1 登录页   —— 居中卡片，密码输入 + 登录按钮
+   视图2 主页     —— 统计卡片 / 地区分布榜 / 工具按钮
+   视图3 客户列表 —— 搜索筛选 + 卡片(手机)/表格(电脑)列表
+   视图4 客户详情 —— 建档表单 / 回访话术 / 回访记录 / 打印档案
+   ========================================================================== */
+:root{
+  --bg:linear-gradient(180deg,#f5f8fc,#eaf0f8);
+  --card:#fff;
+  --shadow:0 2px 4px rgba(0,0,0,.06), 0 8px 24px rgba(0,0,0,.08);
+  --shadow-hover:0 6px 12px rgba(0,0,0,.10), 0 16px 36px rgba(0,0,0,.14);
+  --blue1:#3b82f6;
+  --blue2:#1d4ed8;
+  --blue3:#1e3a8a;
+  --text:#1f2937;
+  --muted:#6b7280;
+  --line:#e5eaf1;
+  --radius:14px;
+}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
+html,body{height:100%;}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Segoe UI",sans-serif;
+  background:var(--bg);
+  color:var(--text);
+  font-size:15px;
+  line-height:1.5;
+  min-height:100vh;
+}
+button{font-family:inherit;cursor:pointer;border:none;background:none;font-size:inherit;}
+input,select,textarea{font-family:inherit;font-size:15px;color:var(--text);}
+a{color:var(--blue1);text-decoration:none;}
+
+/* ===== 视图容器 ===== */
+.view{display:none;}
+.view.active{display:block;}
+.container{max-width:1000px;margin:0 auto;padding:0 14px 40px;}
+
+/* ===== 卡片立体感 ===== */
+.card{
+  background:var(--card);
+  border-radius:var(--radius);
+  box-shadow:var(--shadow);
+  padding:18px;
+}
+.card-title{font-size:16px;font-weight:700;margin-bottom:12px;display:flex;align-items:center;gap:8px;}
+.card-title::before{content:'';width:4px;height:16px;border-radius:2px;background:linear-gradient(180deg,var(--blue1),var(--blue2));}
+
+/* ===== 顶部栏 ===== */
+.topbar{
+  display:flex;align-items:center;gap:10px;
+  padding:14px 0;position:sticky;top:0;z-index:20;
+}
+.topbar .spacer{flex:1;}
+.app-title{font-size:18px;font-weight:800;letter-spacing:.5px;}
+.app-title .dot{color:var(--blue1);}
+
+/* ===== 按钮（渐变 + 底部厚度 + 按压感） ===== */
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  background:linear-gradient(180deg,var(--blue1),var(--blue2));
+  color:#fff;font-weight:600;font-size:14px;
+  padding:10px 16px;border-radius:10px;
+  box-shadow:0 3px 0 var(--blue3), 0 4px 10px rgba(29,78,216,.25);
+  transition:all .15s ease;
+  white-space:nowrap;
+}
+.btn:active{transform:translateY(2px);box-shadow:0 1px 0 var(--blue3);}
+.btn:disabled{opacity:.5;cursor:not-allowed;transform:none;}
+.btn.block{width:100%;}
+.btn-lg{padding:14px 22px;font-size:16px;}
+.btn-sm{padding:6px 12px;font-size:13px;border-radius:8px;}
+.btn.ghost{background:#fff;color:var(--blue2);box-shadow:0 3px 0 #d7deea, 0 4px 10px rgba(0,0,0,.08);}
+.btn.ghost:active{box-shadow:0 1px 0 #d7deea;}
+.btn.danger{background:linear-gradient(180deg,#f87171,#dc2626);box-shadow:0 3px 0 #991b1b, 0 4px 10px rgba(220,38,38,.25);}
+.btn.danger:active{box-shadow:0 1px 0 #991b1b;}
+.btn.green{background:linear-gradient(180deg,#34d399,#059669);box-shadow:0 3px 0 #065f46, 0 4px 10px rgba(5,150,105,.25);}
+.btn.green:active{box-shadow:0 1px 0 #065f46;}
+.icon-btn{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:34px;height:34px;border-radius:9px;color:var(--muted);
+  background:#fff;box-shadow:0 2px 0 #e2e8f0, 0 2px 6px rgba(0,0,0,.08);
+  transition:all .15s;
+}
+.icon-btn:active{transform:translateY(1px);box-shadow:0 1px 0 #e2e8f0;}
+
+/* ===== 登录页 ===== */
+#loginView{
+  min-height:100vh;display:none;align-items:center;justify-content:center;padding:20px;
+}
+#loginView.active{display:flex;}
+.login-card{
+  width:100%;max-width:380px;background:var(--card);
+  border-radius:18px;padding:38px 30px 30px;
+  box-shadow:0 10px 30px rgba(30,58,138,.12), 0 30px 60px rgba(30,58,138,.16);
+  text-align:center;
+}
+.login-logo{
+  width:58px;height:58px;margin:0 auto 16px;border-radius:16px;
+  background:linear-gradient(135deg,var(--blue1),var(--blue2));
+  display:flex;align-items:center;justify-content:center;font-size:28px;
+  box-shadow:0 8px 20px rgba(29,78,216,.35);
+}
+.login-title{font-size:22px;font-weight:800;margin-bottom:4px;}
+.login-sub{font-size:13px;color:var(--muted);margin-bottom:24px;}
+.field{position:relative;margin-bottom:16px;text-align:left;}
+.field label{display:block;font-size:13px;color:var(--muted);margin-bottom:6px;font-weight:600;}
+.field input,.field select,.field textarea{
+  width:100%;padding:11px 13px;border:1px solid var(--line);border-radius:10px;
+  background:#fbfcfe;outline:none;transition:border .15s, box-shadow .15s;
+  box-shadow:inset 0 2px 4px rgba(0,0,0,.04);
+}
+.field input:focus,.field select:focus,.field textarea:focus{
+  border-color:var(--blue1);background:#fff;box-shadow:inset 0 1px 2px rgba(0,0,0,.04), 0 0 0 3px rgba(59,130,246,.12);
+}
+.pwd-wrap{position:relative;}
+.pwd-wrap input{padding-right:44px;}
+.eye{
+  position:absolute;right:6px;top:50%;transform:translateY(-50%);
+  width:32px;height:32px;display:flex;align-items:center;justify-content:center;
+  color:var(--muted);border-radius:8px;
+}
+.eye:hover{color:var(--blue1);}
+.login-err{color:#dc2626;font-size:13px;min-height:18px;margin:4px 0 12px;font-weight:600;}
+@keyframes shake{0%,100%{transform:translateX(0)}20%,60%{transform:translateX(-9px)}40%,80%{transform:translateX(9px)}}
+.shake{animation:shake .4s;border-color:#dc2626 !important;}
+
+/* ===== 主页统计卡片 ===== */
+.stats-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px;}
+@media(min-width:700px){.stats-grid{grid-template-columns:repeat(3,1fr);}}
+.stat-card{
+  position:relative;overflow:hidden;background:var(--card);
+  border-radius:var(--radius);box-shadow:var(--shadow);
+  padding:18px 14px 14px;transition:all .25s ease;cursor:default;
+}
+.stat-card:hover{transform:translateY(-4px);box-shadow:var(--shadow-hover);}
+.stat-card::before{
+  content:'';position:absolute;top:0;left:0;right:0;height:4px;
+  background:linear-gradient(90deg,var(--blue1),#7dd3fc);
+}
+.stat-card.s1::before{background:linear-gradient(90deg,#6366f1,#a5b4fc);}
+.stat-card.s2::before{background:linear-gradient(90deg,#10b981,#6ee7b7);}
+.stat-card.s3::before{background:linear-gradient(90deg,#f59e0b,#fcd34d);}
+.stat-card.s4::before{background:linear-gradient(90deg,#ec4899,#f9a8d4);}
+.stat-card.s5::before{background:linear-gradient(90deg,#0ea5e9,#7dd3fc);}
+.stat-card.s6::before{background:linear-gradient(90deg,#ffb347,#e63946);}
+.stat-label{font-size:12px;color:var(--muted);font-weight:600;}
+.stat-value{font-size:28px;font-weight:800;line-height:1.2;margin-top:4px;}
+.stat-value small{font-size:14px;font-weight:700;color:var(--muted);}
+
+/* ===== 大按钮 / 工具区 ===== */
+.big-entry{margin-bottom:16px;}
+.tool-row{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px;}
+@media(min-width:700px){.tool-row{grid-template-columns:repeat(5,1fr);}}
+
+/* ===== 地区分布榜 ===== */
+.town-row{display:flex;align-items:center;gap:10px;margin-bottom:12px;}
+.town-name{width:78px;font-size:13px;font-weight:600;flex-shrink:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.town-bar-wrap{flex:1;height:20px;background:#f1f5f9;border-radius:10px;overflow:hidden;box-shadow:inset 0 1px 2px rgba(0,0,0,.05);}
+.town-bar{
+  height:100%;border-radius:10px;min-width:4px;
+  background:linear-gradient(90deg,#60a5fa,#1d4ed8);
+  box-shadow:0 1px 3px rgba(29,78,216,.35);
+  transition:width .4s ease;
+}
+.town-meta{font-size:12px;color:var(--muted);white-space:nowrap;flex-shrink:0;text-align:right;line-height:1.3;}
+.town-meta b{color:var(--text);font-size:14px;}
+.town-meta .signed{color:#059669;font-weight:700;}
+
+/* ===== 客户列表工具栏 ===== */
+.filter-bar{display:flex;flex-direction:column;gap:10px;margin-bottom:14px;}
+.filter-search{width:100%;}
+.filter-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+@media(min-width:700px){.filter-grid{grid-template-columns:repeat(4,1fr);}}
+.filter-grid select{
+  width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:9px;
+  background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.04);
+}
+
+/* 手机卡片列表 */
+.list-cards{display:flex;flex-direction:column;gap:12px;}
+.cust-card{
+  background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);
+  padding:14px 16px;cursor:pointer;transition:all .25s;
+}
+.cust-card:hover{transform:translateY(-2px);box-shadow:var(--shadow-hover);}
+.cust-card .top{display:flex;align-items:center;gap:8px;margin-bottom:6px;}
+.cust-name{font-size:16px;font-weight:700;}
+.cust-phone{font-size:13px;color:var(--blue1);}
+.cust-card .mid{font-size:13px;color:var(--muted);display:flex;flex-wrap:wrap;gap:6px 14px;}
+.cust-card .foot{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12px;color:var(--muted);}
+
+/* 电脑表格 */
+.table-wrap{display:none;background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);overflow:auto;}
+@media(min-width:700px){.list-cards{display:none;}.table-wrap{display:block;}}
+table{width:100%;border-collapse:collapse;font-size:13px;min-width:720px;}
+thead th{
+  text-align:left;padding:12px 14px;background:#f7fafc;color:var(--muted);
+  font-weight:700;border-bottom:1px solid var(--line);position:sticky;top:0;white-space:nowrap;
+}
+tbody td{padding:12px 14px;border-bottom:1px solid #f0f4f8;vertical-align:middle;}
+tbody tr{cursor:pointer;transition:background .15s;}
+tbody tr:hover{background:#f8fbff;}
+tbody tr:last-child td{border-bottom:none;}
+.cust-phone-td a{color:var(--blue1);font-weight:600;}
+
+/* ===== 等级标签 ===== */
+.lv-tag{
+  display:inline-flex;align-items:center;justify-content:center;
+  min-width:30px;padding:2px 9px;border-radius:999px;
+  font-size:12px;font-weight:800;color:#fff;line-height:1.6;
+  box-shadow:inset 0 1px 2px rgba(0,0,0,.22), 0 1px 2px rgba(0,0,0,.12);
+}
+.lv-S{background:linear-gradient(135deg,#ffb347,#e63946);}
+.lv-A{background:linear-gradient(135deg,#52c41a,#237804);}
+.lv-B{background:linear-gradient(135deg,#1890ff,#0958d9);}
+.lv-C{background:linear-gradient(135deg,#9ca3af,#6b7280);}
+
+/* ===== 状态徽标 ===== */
+.badge{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:700;}
+.badge.signed{background:#ecfdf5;color:#059669;border:1px solid #a7f3d0;}
+.badge.unsign{background:#f1f5f9;color:#94a3b8;border:1px solid #e2e8f0;}
+.badge.valid{background:#eff6ff;color:#2563eb;border:1px solid #bfdbfe;}
+.badge.invalid{background:#fef2f2;color:#dc2626;border:1px solid #fecaca;}
+.muted{color:var(--muted);}
+
+/* ===== 详情页 ===== */
+.section{margin-bottom:16px;}
+.info-grid{display:grid;grid-template-columns:1fr;gap:12px;}
+@media(min-width:560px){.info-grid{grid-template-columns:1fr 1fr;}}
+.form-row{display:flex;flex-direction:column;}
+.form-row label{font-size:12px;color:var(--muted);font-weight:700;margin-bottom:5px;}
+.form-row label .req{color:#dc2626;}
+
+/* 等级单选 */
+.level-radios{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+@media(min-width:560px){.level-radios{grid-template-columns:repeat(4,1fr);}}
+.level-opt{
+  border:2px solid var(--line);border-radius:10px;padding:8px 10px;cursor:pointer;
+  transition:all .15s;background:#fbfcfe;position:relative;
+}
+.level-opt input{position:absolute;opacity:0;}
+.level-opt .lv-tag{display:block;text-align:center;margin-bottom:4px;}
+.level-opt .lv-desc{font-size:11px;color:var(--muted);text-align:center;line-height:1.3;}
+.level-opt.checked{border-color:var(--blue1);background:#eff6ff;box-shadow:0 0 0 3px rgba(59,130,246,.12);}
+.level-opt.checked.l-S{border-color:#e63946;background:#fff1f0;box-shadow:0 0 0 3px rgba(230,57,70,.12);}
+.level-opt.checked.l-A{border-color:#237804;background:#f6ffed;box-shadow:0 0 0 3px rgba(35,120,4,.12);}
+.level-opt.checked.l-B{border-color:#0958d9;background:#f0f7ff;box-shadow:0 0 0 3px rgba(9,88,217,.12);}
+.level-opt.checked.l-C{border-color:#6b7280;background:#f9fafb;box-shadow:0 0 0 3px rgba(107,114,128,.12);}
+
+/* 意向度滑块 */
+.intention-wrap{display:flex;align-items:center;gap:12px;}
+.intention-wrap input[type=range]{flex:1;-webkit-appearance:none;height:6px;border-radius:3px;background:#e5eaf1;outline:none;}
+.intention-wrap input[type=range]::-webkit-slider-thumb{
+  -webkit-appearance:none;width:22px;height:22px;border-radius:50%;
+  background:linear-gradient(135deg,var(--blue1),var(--blue2));
+  cursor:pointer;box-shadow:0 2px 5px rgba(29,78,216,.4);
+}
+.intention-val{font-size:18px;font-weight:800;color:var(--blue2);min-width:48px;text-align:center;}
+
+/* 表单按钮组 */
+.form-actions{display:flex;gap:10px;margin-top:16px;flex-wrap:wrap;}
+
+/* 回访话术区 */
+.talk-item{
+  display:flex;gap:8px;align-items:flex-start;
+  background:#f8fbff;border:1px solid #e8f0fe;border-radius:10px;
+  padding:10px 12px;margin-bottom:8px;
+}
+.talk-item .txt{flex:1;font-size:13px;line-height:1.55;color:#334155;}
+.talk-item .copy-btn{flex-shrink:0;}
+
+/* 回访记录 */
+.visit-count{font-size:13px;color:var(--muted);font-weight:600;}
+.visit-item{
+  background:var(--card);border:1px solid var(--line);border-radius:10px;
+  padding:12px 14px;margin-bottom:10px;box-shadow:0 1px 3px rgba(0,0,0,.04);
+}
+.visit-item .v-time{font-size:12px;color:var(--blue1);font-weight:700;margin-bottom:4px;}
+.visit-item .v-content{font-size:14px;color:#1f2937;white-space:pre-wrap;}
+.visit-item .v-next{font-size:12px;color:#059669;margin-top:6px;font-weight:600;}
+.empty{padding:26px;text-align:center;color:var(--muted);font-size:13px;}
+.import-help{font-size:12px;color:var(--muted);background:#f8fbff;border:1px solid #e8f0fe;border-radius:8px;padding:10px 12px;line-height:1.7;}
+
+/* ===== 弹窗 ===== */
+.modal-overlay{
+  position:fixed;inset:0;background:rgba(15,23,42,.5);z-index:100;
+  display:none;align-items:center;justify-content:center;padding:20px;
+}
+.modal-overlay.active{display:flex;}
+.modal{
+  background:#fff;border-radius:16px;padding:22px;width:100%;max-width:420px;
+  box-shadow:0 20px 50px rgba(0,0,0,.3);max-height:90vh;overflow:auto;
+}
+.modal-title{font-size:17px;font-weight:800;margin-bottom:16px;}
+
+/* ===== 提示浮层 ===== */
+.toast{
+  position:fixed;left:50%;bottom:40px;transform:translateX(-50%) translateY(20px);
+  background:#1f2937;color:#fff;padding:10px 20px;border-radius:999px;
+  font-size:14px;opacity:0;pointer-events:none;transition:all .3s;z-index:200;
+  box-shadow:0 6px 20px rgba(0,0,0,.25);
+}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
+
+/* ===== 只读详情展示 ===== */
+.readonly-view .kv{display:flex;padding:9px 0;border-bottom:1px solid #f0f4f8;font-size:14px;}
+.readonly-view .kv:last-child{border-bottom:none;}
+.readonly-view .k{width:118px;flex-shrink:0;color:var(--muted);font-size:13px;font-weight:600;}
+.readonly-view .v{flex:1;word-break:break-all;}
+
+/* ===== 打印样式 ===== */
+#printArea{display:none;}
+@media print{
+  body{background:#fff !important;}
+  .no-print,.topbar,.filter-bar,.talk-section,.form-actions,.btn,
+  .big-entry,.tool-row,#loginView,#listView,#dashboardView,#formCard{display:none !important;}
+  #printArea{display:block !important;}
+  .container{max-width:none;padding:0;}
+  .print-title{font-size:20px;font-weight:800;text-align:center;margin-bottom:6px;}
+  .print-sub{text-align:center;font-size:12px;color:#666;margin-bottom:16px;}
+  .print-table{width:100%;border-collapse:collapse;font-size:12px;margin-bottom:16px;}
+  .print-table td,.print-table th{border:1px solid #bbb;padding:6px 8px;}
+  .print-table th{background:#f0f0f0;font-weight:700;}
+  .print-h{font-size:14px;font-weight:800;margin:14px 0 6px;}
+}
+</style>
+</head>
+<body>
+
+<!-- ==================== 视图1 登录页 ==================== -->
+<div id="loginView">
+  <div class="login-card">
+    <div class="login-logo">🌞</div>
+    <div class="login-title">阳光明妹 客户系统</div>
+    <div class="login-sub">建房业务客户记录 · 回访跟进 · 统计分析</div>
+    <div class="field">
+      <div class="pwd-wrap">
+        <input type="password" id="loginPwd" placeholder="请输入密码" autocomplete="current-password">
+        <button class="eye" id="loginEye" type="button" title="显示/隐藏密码"></button>
+      </div>
+    </div>
+    <div class="login-err" id="loginErr"></div>
+    <button class="btn block btn-lg" id="loginBtn">登 录</button>
+  </div>
+</div>
+
+<!-- ==================== 主应用 ==================== -->
+<div id="appView">
+  <!-- ========== 视图2 主页 ========== -->
+  <div id="dashboardView" class="view active">
+    <div class="container">
+      <div class="topbar">
+        <span class="app-title"><span class="dot">🌞</span> 阳光明妹 客户系统</span>
+        <div class="spacer"></div>
+        <button class="btn ghost btn-sm" id="logoutBtn">退出登录</button>
+      </div>
+
+      <div class="stats-grid" id="statsGrid"></div>
+
+      <div class="big-entry">
+        <button class="btn block btn-lg" id="toListBtn">📋 客户管理</button>
+      </div>
+
+      <div class="card">
+        <div class="card-title">各乡镇客户分布</div>
+        <div id="townChart"></div>
+      </div>
+
+      <div class="tool-row">
+        <button class="btn ghost" id="exportCsvBtn">⬇ 导出CSV</button>
+        <button class="btn ghost" id="backupBtn">💾 备份数据</button>
+        <button class="btn ghost" id="restoreBtn">📂 恢复数据</button>
+        <button class="btn ghost" id="importBtnDash">📥 批量导入</button>
+        <button class="btn ghost" id="changePwdBtn">🔑 修改密码</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== 视图3 客户列表 ========== -->
+  <div id="listView" class="view">
+    <div class="container">
+      <div class="topbar">
+        <button class="icon-btn" id="backHomeBtn" title="返回主页">←</button>
+        <span class="app-title">客户管理</span>
+        <div class="spacer"></div>
+        <button class="btn ghost btn-sm" id="importBtn">批量导入</button>
+        <button class="btn btn-sm" id="addCustomerBtn">＋ 新增客户</button>
+      </div>
+
+      <div class="filter-bar">
+        <div class="filter-search">
+          <div class="field" style="margin-bottom:0;">
+            <input type="text" id="searchInput" placeholder="🔍 搜索姓名 / 电话 / 地址">
+          </div>
+        </div>
+        <div class="filter-grid">
+          <select id="filterLevel"><option value="">全部等级</option><option value="S">S级</option><option value="A">A级</option><option value="B">B级</option><option value="C">C级</option></select>
+          <select id="filterTown"><option value="">全部乡镇</option></select>
+          <select id="filterValid"><option value="">全部状态</option><option value="1">有效</option><option value="0">无效</option></select>
+          <select id="filterSigned"><option value="">全部签单</option><option value="1">已签单</option><option value="0">未签单</option></select>
+        </div>
+      </div>
+
+      <div class="list-cards" id="listCards"></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr>
+            <th>姓名</th><th>等级</th><th>电话</th><th>乡镇</th><th>面积/层数</th><th>签单</th><th>最近回访</th>
+          </tr></thead>
+          <tbody id="listTableBody"></tbody>
+        </table>
+      </div>
+      <div class="empty" id="listEmpty" style="display:none;">暂无符合条件的客户</div>
+    </div>
+  </div>
+
+  <!-- ========== 视图4 客户详情 ========== -->
+  <div id="detailView" class="view">
+    <div class="container">
+      <div class="topbar no-print">
+        <button class="icon-btn" id="backListBtn" title="返回列表">←</button>
+        <span class="app-title" id="detailTitle">客户详情</span>
+        <div class="spacer"></div>
+        <button class="btn ghost btn-sm" id="editBtn" style="display:none;">✏️ 编辑</button>
+        <button class="btn ghost btn-sm" id="printBtn">🖨 打印</button>
+        <button class="btn danger btn-sm" id="deleteBtn" style="display:none;">🗑 删除</button>
+      </div>
+
+      <!-- 客户信息区（表单，可编辑） -->
+      <div class="card section" id="formCard">
+        <form id="customerForm" novalidate>
+          <div class="info-grid">
+            <div class="form-row">
+              <label>姓名 <span class="req">*</span></label>
+              <div class="field" style="margin:0;"><input type="text" id="f_name" placeholder="客户姓名"></div>
+            </div>
+            <div class="form-row">
+              <label>电话 <span class="req">*</span></label>
+              <div class="field" style="margin:0;"><input type="tel" id="f_phone" placeholder="11位手机号" maxlength="11"></div>
+            </div>
+            <div class="form-row">
+              <label>乡镇 <span class="req">*</span></label>
+              <div class="field" style="margin:0;"><select id="f_town"></select></div>
+            </div>
+            <div class="form-row">
+              <label>详细地址</label>
+              <div class="field" style="margin:0;"><input type="text" id="f_address" placeholder="村/组/门牌等"></div>
+            </div>
+            <div class="form-row">
+              <label>面积（㎡）</label>
+              <div class="field" style="margin:0;"><input type="number" id="f_area" placeholder="如 120" min="0" step="any"></div>
+            </div>
+            <div class="form-row">
+              <label>几层</label>
+              <div class="field" style="margin:0;"><input type="number" id="f_floors" placeholder="如 2" min="0" step="1"></div>
+            </div>
+            <div class="form-row">
+              <label>有无审批</label>
+              <div class="field" style="margin:0;">
+                <select id="f_approval">
+                  <option value="已审批">已审批</option>
+                  <option value="办理中">办理中</option>
+                  <option value="未审批">未审批</option>
+                  <option value="不需要">不需要</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-row">
+              <label>准备什么时候做</label>
+              <div class="field" style="margin:0;"><input type="text" id="f_startTime" placeholder="如 2026年开春"></div>
+            </div>
+            <div class="form-row">
+              <label>预算多少</label>
+              <div class="field" style="margin:0;"><input type="text" id="f_budget" placeholder="如 30-40万"></div>
+            </div>
+            <div class="form-row">
+              <label>意向度 <span id="intentionLabel">50%</span></label>
+              <div class="intention-wrap">
+                <input type="range" id="f_intention" min="0" max="100" value="50">
+                <span class="intention-val" id="intentionVal">50%</span>
+              </div>
+            </div>
+            <div class="form-row" style="grid-column:1/-1;">
+              <label>客户等级</label>
+              <div class="level-radios" id="levelRadios">
+                <label class="level-opt l-S"><input type="radio" name="level" value="S"><span class="lv-tag lv-S">S</span><span class="lv-desc">准确客户，意向度高</span></label>
+                <label class="level-opt l-A"><input type="radio" name="level" value="A"><span class="lv-tag lv-A">A</span><span class="lv-desc">已加微信，沟通中</span></label>
+                <label class="level-opt l-B"><input type="radio" name="level" value="B"><span class="lv-tag lv-B">B</span><span class="lv-desc">只问价格，未明确做不做</span></label>
+                <label class="level-opt l-C"><input type="radio" name="level" value="C"><span class="lv-tag lv-C">C</span><span class="lv-desc">明确不做了</span></label>
+              </div>
+            </div>
+            <div class="form-row">
+              <label>客户状态</label>
+              <div class="field" style="margin:0;">
+                <select id="f_isValid"><option value="1">有效</option><option value="0">无效</option></select>
+              </div>
+            </div>
+            <div class="form-row">
+              <label>是否签单</label>
+              <div class="field" style="margin:0;">
+                <select id="f_isSigned"><option value="0">未签单</option><option value="1">已签单</option></select>
+              </div>
+            </div>
+            <div class="form-row" style="grid-column:1/-1;">
+              <label>备注</label>
+              <div class="field" style="margin:0;"><textarea id="f_remark" rows="3" placeholder="其他补充信息"></textarea></div>
+            </div>
+          </div>
+          <div class="form-actions">
+            <button type="button" class="btn" id="saveBtn" style="display:none;">💾 保存</button>
+            <button type="button" class="btn ghost" id="cancelBtn" style="display:none;">取消</button>
+          </div>
+        </form>
+      </div>
+
+      <!-- 回访话术区 -->
+      <div class="card section talk-section no-print" id="talkSection" style="display:none;">
+        <div class="card-title">回访话术（按当前等级）</div>
+        <div id="talkList"></div>
+      </div>
+
+      <!-- 回访记录区 -->
+      <div class="card section no-print" id="visitSection" style="display:none;">
+        <div class="card-title" style="justify-content:space-between;">
+          <span>回访记录 <span class="visit-count" id="visitCount"></span></span>
+          <button class="btn btn-sm green" id="addVisitBtn">＋ 添加回访</button>
+        </div>
+        <div id="visitList"></div>
+      </div>
+
+      <!-- 打印档案区 -->
+      <div id="printArea"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 弹窗：添加回访 ==================== -->
+<div class="modal-overlay" id="visitModal">
+  <div class="modal">
+    <div class="modal-title">添加回访</div>
+    <div class="field">
+      <label>回访内容</label>
+      <textarea id="visitContent" rows="4" placeholder="记录本次回访沟通内容"></textarea>
+    </div>
+    <div class="field">
+      <label>下次回访日期</label>
+      <input type="date" id="visitNextDate">
+    </div>
+    <div class="form-actions" style="margin-top:8px;">
+      <button class="btn" id="visitSaveBtn">保存</button>
+      <button class="btn ghost" id="visitCancelBtn">取消</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 弹窗：修改密码 ==================== -->
+<div class="modal-overlay" id="pwdModal">
+  <div class="modal">
+    <div class="modal-title">修改密码</div>
+    <div class="field">
+      <label>修改密码授权码</label>
+      <div class="pwd-wrap"><input type="password" id="authCode" placeholder="请输入授权码"><button class="eye" data-eye type="button"></button></div>
+    </div>
+    <div class="field">
+      <label>新密码</label>
+      <div class="pwd-wrap"><input type="password" id="newPwd1"><button class="eye" data-eye type="button"></button></div>
+    </div>
+    <div class="field">
+      <label>再次输入新密码</label>
+      <div class="pwd-wrap"><input type="password" id="newPwd2"><button class="eye" data-eye type="button"></button></div>
+    </div>
+    <div class="login-err" id="pwdErr"></div>
+    <div class="form-actions" style="margin-top:0;">
+      <button class="btn" id="pwdSaveBtn">确认修改</button>
+      <button class="btn ghost" id="pwdCancelBtn">取消</button>
+    </div>
+  </div>
+</div>
+
+<!-- 恢复数据的隐藏文件输入 -->
+<input type="file" id="restoreFile" accept="application/json,.json" style="display:none;">
+
+<!-- ==================== 弹窗：批量导入 ==================== -->
+<div class="modal-overlay" id="importModal">
+  <div class="modal" style="max-width:580px;">
+    <div class="modal-title">批量导入客户</div>
+    <div class="import-help">
+      从 Excel 复制数据后粘贴到下方（制表符分隔），或选择 CSV 文件。列顺序：<br>
+      <b>姓名　电话　乡镇　详细地址　面积　层数　有无审批　准备什么时候做　预算　意向度　等级　客户状态　是否签单　备注</b><br>
+      <span class="muted">必填：姓名、电话(11位)、乡镇；等级=S/A/B/C；状态=有效/无效；签单=已签单/未签单</span>
+    </div>
+    <div class="field" style="margin-top:10px;">
+      <textarea id="importText" rows="9" placeholder="张三	13800001111	汤沟镇	街道村三组	150	2	已审批	2026年开春	30-40万	90	S	有效	未签单"></textarea>
+    </div>
+    <div class="form-actions" style="margin-top:8px;">
+      <button class="btn" id="importRunBtn">开始导入</button>
+      <button class="btn ghost" id="importCancelBtn">取消</button>
+    </div>
+    <div style="display:flex;gap:8px;margin-top:10px;">
+      <button class="btn ghost btn-sm" id="importTemplateBtn">⬇ 下载模板</button>
+      <button class="btn ghost btn-sm" id="importFileBtn">📄 选择CSV文件</button>
+    </div>
+    <div class="login-err" id="importMsg" style="margin:12px 0 0;"></div>
+  </div>
+</div>
+<input type="file" id="importFile" accept=".csv,text/csv,text/plain" style="display:none;">
+
+<div class="toast" id="toast"></div>
+
+<script>
+/* =========================================================================
+ * 常量与配置
+ * ========================================================================= */
+// 乡镇列表
+var TOWNS = ['枞阳镇','OU山镇(𠙶山镇)','汤沟镇','横埠镇','老洲镇','陈瑶湖镇','周潭镇','钱铺镇','项铺镇','白湖乡','金社镇','会宫镇','官埠桥镇','义津镇','浮山镇','钱桥镇','麒麟镇','雨坛镇','铁铜乡','凤仪乡','长沙乡','白柳镇','其他'];
+// 审批选项
+var APPROVALS = ['已审批','办理中','未审批','不需要'];
+// 等级说明
+var LEVEL_DESC = {S:'准确客户，意向度高', A:'已加微信，沟通中', B:'只问价格，未明确做不做', C:'明确不做了'};
+// 回访话术（「X 哥/姐」在展示时替换为客户姓名）
+var TALK = {
+  S: [
+    'X 哥/姐，上次您说的面积和层数我记下了，这两天我按您那块地的条件帮您算个详细报价，方便的话我明天上午发您看看？',
+    '咱们这边最近有几户跟您户型差不多的刚开工，我把现场照片发您参考下，您看这周哪天有空，我带您实地看一趟？',
+    '您这个审批进度我帮您盯着，材料这块您不用操心，等批下来咱们就把开工日子定下来，您看行不？'
+  ],
+  A: [
+    'X 哥/姐，我发您几个咱们枞阳本地刚完工的案例，户型跟您说的差不多，您先看看感觉，有啥想法随时跟我说。',
+    '最近材料价格有点浮动，我给您留意着，您这边要是有空可以先大概定个方向，我帮您把预算卡准一点。',
+    '您家那块地我大概了解了，什么时候方便我去现场量一下？量完给您出个初步方案，您心里也有个数。'
+  ],
+  B: [
+    'X 哥/姐，您之前问的价位我整理了一份参考，不同面积和层数差别挺大，我发您看看，心里有个底。',
+    '咱们最近有个老客户回访活动，同村做过的可以去看看实际效果，您要是有兴趣我帮您约一下。',
+    '不着急定没关系，您先慢慢看，我这边有合适的案例和价格变动随时跟您说一声。'
+  ],
+  C: [
+    '理解理解，您这边有需要随时找我，我这边价格和政策有变动也会跟您说一声。',
+    '您身边要是有亲戚朋友要建房，帮忙引荐一下，我肯定给您朋友做到位。',
+    '先祝您一切顺利，后面有啥问题随时微信我，不耽误您时间。'
+  ]
+};
+
+/* =========================================================================
+ * 数据层（localStorage 读写）
+ * ========================================================================= */
+var LS_KEY_CUSTOMERS = 'ygmm_customers';
+var LS_KEY_PWD = 'ygmm_pwd';
+var LS_KEY_LOGIN = 'ygmm_login';
+var INIT_PWD = 'ygmm666';
+var CHANGE_PWD_CODE = 'zhutao666'; // 修改密码授权码（独立于登录密码）
+
+function loadCustomers(){
+  try{ var s = localStorage.getItem(LS_KEY_CUSTOMERS); return s ? JSON.parse(s) : []; }
+  catch(e){ return []; }
+}
+function saveCustomers(list){ localStorage.setItem(LS_KEY_CUSTOMERS, JSON.stringify(list)); }
+function loadPwd(){
+  var p = localStorage.getItem(LS_KEY_PWD);
+  if(!p){ p = INIT_PWD; localStorage.setItem(LS_KEY_PWD, p); }
+  return p;
+}
+function savePwd(p){ localStorage.setItem(LS_KEY_PWD, p); }
+function isLoggedIn(){ return localStorage.getItem(LS_KEY_LOGIN) === '1'; }
+function setLogin(v){ v ? localStorage.setItem(LS_KEY_LOGIN,'1') : localStorage.removeItem(LS_KEY_LOGIN); }
+
+function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,7); }
+function nowStr(){ return fmt(new Date()); }
+function fmt(d){
+  function p(n){ return (n<10?'0':'')+n; }
+  return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes());
+}
+
+/* =========================================================================
+ * 状态（内存）
+ * ========================================================================= */
+var customers = [];
+var currentId = null;   // 当前详情页客户 id；null 表示新增
+var detailMode = 'view'; // view / edit / new
+var filters = { kw:'', level:'', town:'', valid:'', signed:'' };
+
+/* =========================================================================
+ * 工具
+ * ========================================================================= */
+function $(id){ return document.getElementById(id); }
+function toast(msg){
+  var t = $('toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(t._timer); t._timer = setTimeout(function(){ t.classList.remove('show'); }, 1800);
+}
+function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function download(filename, content, mime){
+  var blob = new Blob([content], {type: mime || 'application/octet-stream'});
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement('a'); a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click();
+  setTimeout(function(){ document.body.removeChild(a); URL.revokeObjectURL(url); }, 100);
+}
+function copyText(txt){
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(txt).then(function(){ toast('已复制到剪贴板'); }, function(){ fallbackCopy(txt); });
+  } else { fallbackCopy(txt); }
+}
+function fallbackCopy(txt){
+  var ta = document.createElement('textarea'); ta.value = txt; ta.style.position='fixed'; ta.style.opacity='0';
+  document.body.appendChild(ta); ta.select();
+  try{ document.execCommand('copy'); toast('已复制到剪贴板'); }catch(e){ toast('复制失败，请手动复制'); }
+  document.body.removeChild(ta);
+}
+
+/* =========================================================================
+ * 渲染层
+ * ========================================================================= */
+function switchView(name){
+  ['loginView','dashboardView','listView','detailView'].forEach(function(v){
+    var el = $(v);
+    if(v === name){ el.classList.add('active'); }
+    else { el.classList.remove('active'); }
+  });
+  // 主应用与登录页的显隐
+  $('appView').style.display = (name === 'loginView') ? 'none' : 'block';
+  $('loginView').classList.toggle('active', name === 'loginView');
+  if(name === 'loginView'){ $('loginView').style.display='flex'; }
+  else { $('loginView').style.display='none'; }
+}
+
+function renderDashboard(){
+  var total = customers.length;
+  var sCount = customers.filter(function(c){ return c.level === 'S'; }).length;
+  var valid = customers.filter(function(c){ return c.level === 'S' || c.level === 'A'; }).length; // 有效客户 = S + A
+  var invalid = total - valid; // 无效客户 = B + C
+  var ratio = total ? (valid/total*100).toFixed(1) : '0.0';
+  var signed = customers.filter(function(c){ return c.isSigned; }).length;
+
+  $('statsGrid').innerHTML =
+    statCard('总客户数', total, 's1') +
+    statCard('S级客户数', sCount, 's6') +
+    statCard('有效客户数(S+A)', valid, 's2') +
+    statCard('无效客户数(B+C)', invalid, 's3') +
+    statCard('有效客户占比', ratio + '<small>%</small>', 's4') +
+    statCard('已签单数', signed, 's5');
+
+  renderTownChart();
+}
+function statCard(label, value, cls){
+  return '<div class="stat-card '+cls+'"><div class="stat-label">'+label+'</div><div class="stat-value">'+value+'</div></div>';
+}
+
+function renderTownChart(){
+  var box = $('townChart');
+  var map = {};
+  customers.forEach(function(c){
+    map[c.town] = map[c.town] || {count:0, signed:0};
+    map[c.town].count++;
+    if(c.isSigned) map[c.town].signed++;
+  });
+  var arr = Object.keys(map).map(function(t){ return {name:t, count:map[t].count, signed:map[t].signed}; });
+  arr.sort(function(a,b){ return b.count - a.count; });
+  if(!arr.length){ box.innerHTML = '<div class="empty">暂无客户数据</div>'; return; }
+  var max = arr[0].count, total = customers.length;
+  box.innerHTML = arr.map(function(t){
+    var pct = (t.count/total*100).toFixed(1);
+    var w = Math.max(4, Math.round(t.count/max*100));
+    return '<div class="town-row">' +
+      '<div class="town-name" title="'+esc(t.name)+'">'+esc(t.name)+'</div>' +
+      '<div class="town-bar-wrap"><div class="town-bar" style="width:'+w+'%"></div></div>' +
+      '<div class="town-meta"><b>'+t.count+'</b> 人 · '+pct+'%<br><span class="signed">签单 '+t.signed+' 单</span></div>' +
+    '</div>';
+  }).join('');
+}
+
+function renderList(){
+  var list = customers.slice().sort(function(a,b){ return (b.updateTime||'').localeCompare(a.updateTime||''); });
+  // 筛选
+  list = list.filter(function(c){
+    if(filters.kw){
+      var kw = filters.kw.toLowerCase();
+      var hit = (c.name||'').toLowerCase().indexOf(kw)>=0 || (c.phone||'').indexOf(kw)>=0 || (c.address||'').toLowerCase().indexOf(kw)>=0;
+      if(!hit) return false;
+    }
+    if(filters.level && c.level !== filters.level) return false;
+    if(filters.town && c.town !== filters.town) return false;
+    if(filters.valid !== '' && String(c.isValid) !== filters.valid) return false;
+    if(filters.signed !== '' && String(c.isSigned) !== filters.signed) return false;
+    return true;
+  });
+
+  $('listEmpty').style.display = list.length ? 'none' : 'block';
+
+  // 手机卡片
+  $('listCards').innerHTML = list.map(function(c){
+    var areaFloors = [c.area||c.area===0 ? c.area+'㎡' : '—', c.floors||c.floors===0 ? c.floors+'层' : '—'].filter(function(x){return x!=='—' && x!=='';}).join(' / ') || '面积/层数未填';
+    if(!(c.area || c.floors)) areaFloors = '面积/层数未填';
+    return '<div class="cust-card" data-id="'+c.id+'">' +
+      '<div class="top"><span class="lv-tag lv-'+esc(c.level)+'">'+esc(c.level)+'</span>' +
+      '<span class="cust-name">'+esc(c.name)+'</span>' +
+      '<a class="cust-phone" href="tel:'+esc(c.phone)+'">'+esc(c.phone)+'</a></div>' +
+      '<div class="mid"><span>📍 '+esc(c.town)+'</span><span>📐 '+esc(areaFloors)+'</span></div>' +
+      '<div class="foot">' + badge(c) + '<span>最近回访：'+esc(c.lastVisitTime||'暂无')+'</span></div>' +
+    '</div>';
+  }).join('');
+
+  // 电脑表格
+  $('listTableBody').innerHTML = list.map(function(c){
+    var areaFloors = [c.area||c.area===0 ? c.area+'㎡' : '', c.floors||c.floors===0 ? c.floors+'层' : ''].filter(Boolean).join(' / ') || '—';
+    return '<tr data-id="'+c.id+'">' +
+      '<td style="font-weight:700;">'+esc(c.name)+'</td>' +
+      '<td><span class="lv-tag lv-'+esc(c.level)+'">'+esc(c.level)+'</span></td>' +
+      '<td class="cust-phone-td"><a href="tel:'+esc(c.phone)+'">'+esc(c.phone)+'</a></td>' +
+      '<td>'+esc(c.town)+'</td>' +
+      '<td>'+esc(areaFloors)+'</td>' +
+      '<td>'+signedBadge(c)+'</td>' +
+      '<td class="muted">'+esc(c.lastVisitTime||'暂无')+'</td>' +
+    '</tr>';
+  }).join('');
+}
+function badge(c){
+  return (c.isValid ? '<span class="badge valid">有效</span>' : '<span class="badge invalid">无效</span>') +
+         (c.isSigned ? '<span class="badge signed">已签单</span>' : '<span class="badge unsign">未签单</span>');
+}
+function signedBadge(c){
+  return c.isSigned ? '<span class="badge signed">已签单</span>' : '<span class="badge unsign">未签单</span>';
+}
+
+/* 详情页 */
+function showDetail(id, mode){
+  currentId = id;
+  detailMode = mode;
+  var c = id ? customers.find(function(x){ return x.id === id; }) : null;
+
+  if(mode === 'new'){
+    $('detailTitle').textContent = '新增客户';
+    $('editBtn').style.display = 'none';
+    $('deleteBtn').style.display = 'none';
+    $('printBtn').style.display = 'none';
+    $('talkSection').style.display = 'none';
+    $('visitSection').style.display = 'none';
+    clearForm();
+    setFormEditable(true);
+    $('saveBtn').style.display = 'inline-flex';
+    $('cancelBtn').style.display = 'inline-flex';
+  } else {
+    $('detailTitle').textContent = '客户详情';
+    fillForm(c);
+    setFormEditable(mode === 'edit');
+    $('editBtn').style.display = (mode === 'view') ? 'inline-flex' : 'none';
+    $('deleteBtn').style.display = 'inline-flex';
+    $('printBtn').style.display = 'inline-flex';
+    $('saveBtn').style.display = (mode === 'edit') ? 'inline-flex' : 'none';
+    $('cancelBtn').style.display = (mode === 'edit') ? 'inline-flex' : 'none';
+    $('talkSection').style.display = 'block';
+    $('visitSection').style.display = 'block';
+    renderTalk(c);
+    renderVisits(c);
+    renderPrintArea(c);
+  }
+  switchView('detailView');
+  window.scrollTo(0,0);
+}
+
+function setFormEditable(editable){
+  var fields = ['f_name','f_phone','f_town','f_address','f_area','f_floors','f_approval','f_startTime','f_budget','f_isValid','f_isSigned','f_remark'];
+  fields.forEach(function(id){ $(id).disabled = !editable; });
+  $('f_intention').disabled = !editable;
+  document.querySelectorAll('#levelRadios input[name=level]').forEach(function(r){ r.disabled = !editable; });
+}
+
+function clearForm(){
+  $('customerForm').reset();
+  $('f_intention').value = 50;
+  $('intentionVal').textContent = '50%';
+  $('intentionLabel').textContent = '50%';
+  $('f_isValid').value = '1';
+  $('f_isSigned').value = '0';
+  $('f_approval').value = '已审批';
+  updateLevelChecked('');
+}
+function fillForm(c){
+  $('f_name').value = c.name || '';
+  $('f_phone').value = c.phone || '';
+  $('f_town').value = c.town || '';
+  $('f_address').value = c.address || '';
+  $('f_area').value = (c.area === undefined || c.area === null || c.area === '') ? '' : c.area;
+  $('f_floors').value = (c.floors === undefined || c.floors === null || c.floors === '') ? '' : c.floors;
+  $('f_approval').value = c.approval || '已审批';
+  $('f_startTime').value = c.startTime || '';
+  $('f_budget').value = c.budget || '';
+  $('f_intention').value = (c.intention === undefined || c.intention === null) ? 50 : c.intention;
+  $('intentionVal').textContent = $('f_intention').value + '%';
+  $('intentionLabel').textContent = $('f_intention').value + '%';
+  $('f_isValid').value = c.isValid ? '1' : '0';
+  $('f_isSigned').value = c.isSigned ? '1' : '0';
+  $('f_remark').value = c.remark || '';
+  updateLevelChecked(c.level || '');
+}
+function updateLevelChecked(level){
+  document.querySelectorAll('#levelRadios .level-opt').forEach(function(opt){
+    var input = opt.querySelector('input');
+    opt.classList.toggle('checked', input.value === level && level !== '');
+  });
+  document.querySelectorAll('#levelRadios input[name=level]').forEach(function(r){ r.checked = (r.value === level); });
+}
+
+function buildTalk(level, name){
+  var arr = TALK[level] || [];
+  var nm = name || 'X';
+  return arr.map(function(s){ return s.replace('X 哥/姐', nm + '哥/姐'); });
+}
+function renderTalk(c){
+  var list = buildTalk(c.level, c.name);
+  $('talkList').innerHTML = list.map(function(t){
+    return '<div class="talk-item"><div class="txt">'+esc(t)+'</div><button class="btn ghost btn-sm copy-btn" data-copy>复制</button></div>';
+  }).join('');
+}
+function renderVisits(c){
+  var visits = (c.visits || []).slice().sort(function(a,b){ return (b.time||'').localeCompare(a.time||''); });
+  $('visitCount').textContent = '共 '+visits.length+' 次';
+  if(!visits.length){ $('visitList').innerHTML = '<div class="empty">暂无回访记录</div>'; return; }
+  $('visitList').innerHTML = visits.map(function(v){
+    return '<div class="visit-item">' +
+      '<div class="v-time">🕐 '+esc(v.time)+'</div>' +
+      '<div class="v-content">'+esc(v.content)+'</div>' +
+      (v.nextDate ? '<div class="v-next">📅 下次回访：'+esc(v.nextDate)+'</div>' : '') +
+    '</div>';
+  }).join('');
+}
+function renderPrintArea(c){
+  var kv = [
+    ['姓名', c.name], ['电话', c.phone], ['乡镇', c.town], ['详细地址', c.address],
+    ['面积', c.area || c.area===0 ? c.area+' ㎡' : '—'], ['层数', c.floors || c.floors===0 ? c.floors+' 层' : '—'],
+    ['有无审批', c.approval], ['准备什么时候做', c.startTime], ['预算', c.budget],
+    ['意向度', c.intention+'%'], ['客户等级', c.level+'（'+LEVEL_DESC[c.level]+'）'],
+    ['客户状态', c.isValid?'有效':'无效'], ['是否签单', c.isSigned?'已签单':'未签单'],
+    ['创建时间', c.createTime], ['最近回访', c.lastVisitTime || '暂无'], ['备注', c.remark]
+  ];
+  var visits = (c.visits||[]).slice().sort(function(a,b){ return (b.time||'').localeCompare(a.time||''); });
+  var rows = kv.map(function(pair){
+    return '<tr><th style="width:110px;">'+esc(pair[0])+'</th><td>'+esc(pair[1]===undefined||pair[1]===null||pair[1]===''?'—':pair[1])+'</td></tr>';
+  }).join('');
+  var vrows = visits.length ? visits.map(function(v){
+    return '<tr><td>'+esc(v.time)+'</td><td>'+esc(v.content)+'</td><td>'+esc(v.nextDate||'')+'</td></tr>';
+  }).join('') : '<tr><td colspan="3">暂无回访记录</td></tr>';
+
+  $('printArea').innerHTML =
+    '<div class="print-title">阳光明妹 · 客户档案</div>' +
+    '<div class="print-sub">建档时间：'+esc(c.createTime)+'　最近更新：'+esc(c.updateTime)+'</div>' +
+    '<table class="print-table"><tbody>'+rows+'</tbody></table>' +
+    '<div class="print-h">回访记录</div>' +
+    '<table class="print-table"><thead><tr><th style="width:150px;">回访时间</th><th>回访内容</th><th style="width:120px;">下次回访</th></tr></thead>' +
+    '<tbody>'+vrows+'</tbody></table>';
+}
+
+/* =========================================================================
+ * 事件层
+ * ========================================================================= */
+function bindEvents(){
+  // ---- 登录 ----
+  $('loginBtn').addEventListener('click', doLogin);
+  $('loginPwd').addEventListener('keydown', function(e){ if(e.key==='Enter') doLogin(); });
+  $('loginEye').addEventListener('click', function(){ toggleEye($('loginPwd'), this); });
+
+  // ---- 主页 ----
+  $('logoutBtn').addEventListener('click', function(){
+    if(confirm('确定退出登录？')){ setLogin(false); showLogin(); }
+  });
+  $('toListBtn').addEventListener('click', function(){ renderList(); switchView('listView'); window.scrollTo(0,0); });
+  $('exportCsvBtn').addEventListener('click', exportCsv);
+  $('backupBtn').addEventListener('click', backupJson);
+  $('restoreBtn').addEventListener('click', function(){ $('restoreFile').click(); });
+  $('changePwdBtn').addEventListener('click', openPwdModal);
+
+  // ---- 列表 ----
+  $('backHomeBtn').addEventListener('click', function(){ renderDashboard(); switchView('dashboardView'); });
+  $('addCustomerBtn').addEventListener('click', function(){ showDetail(null, 'new'); });
+  $('searchInput').addEventListener('input', function(){ filters.kw = this.value.trim(); renderList(); });
+  $('filterLevel').addEventListener('change', function(){ filters.level = this.value; renderList(); });
+  $('filterTown').addEventListener('change', function(){ filters.town = this.value; renderList(); });
+  $('filterValid').addEventListener('change', function(){ filters.valid = this.value; renderList(); });
+  $('filterSigned').addEventListener('change', function(){ filters.signed = this.value; renderList(); });
+  // 列表点击（卡片 + 表格，事件委托）
+  $('listCards').addEventListener('click', onListClick);
+  $('listTableBody').addEventListener('click', onListClick);
+
+  // ---- 详情 ----
+  $('backListBtn').addEventListener('click', function(){ renderList(); switchView('listView'); });
+  $('editBtn').addEventListener('click', function(){ detailMode='edit'; showDetail(currentId,'edit'); });
+  $('printBtn').addEventListener('click', function(){ window.print(); });
+  $('deleteBtn').addEventListener('click', deleteCurrent);
+  $('saveBtn').addEventListener('click', saveCustomer);
+  $('cancelBtn').addEventListener('click', function(){
+    if(detailMode === 'new'){ renderList(); switchView('listView'); }
+    else { showDetail(currentId, 'view'); }
+  });
+  $('f_intention').addEventListener('input', function(){
+    $('intentionVal').textContent = this.value + '%';
+    $('intentionLabel').textContent = this.value + '%';
+  });
+  document.querySelectorAll('#levelRadios input[name=level]').forEach(function(r){
+    r.addEventListener('change', function(){ updateLevelChecked(this.value); });
+  });
+  $('addVisitBtn').addEventListener('click', openVisitModal);
+  $('talkList').addEventListener('click', function(e){
+    var btn = e.target.closest('[data-copy]');
+    if(btn){ copyText(btn.parentElement.querySelector('.txt').textContent); }
+  });
+
+  // ---- 回访弹窗 ----
+  $('visitSaveBtn').addEventListener('click', saveVisit);
+  $('visitCancelBtn').addEventListener('click', closeVisitModal);
+
+  // ---- 修改密码弹窗 ----
+  $('pwdSaveBtn').addEventListener('click', savePwdChange);
+  $('pwdCancelBtn').addEventListener('click', closePwdModal);
+  document.querySelectorAll('#pwdModal [data-eye]').forEach(function(btn){
+    btn.addEventListener('click', function(){ toggleEye(btn.previousElementSibling, btn); });
+  });
+
+  // ---- 恢复数据 ----
+  $('restoreFile').addEventListener('change', restoreJson);
+
+  // ---- 批量导入 ----
+  $('importBtn').addEventListener('click', openImportModal);
+  $('importBtnDash').addEventListener('click', openImportModal);
+  $('importCancelBtn').addEventListener('click', closeImportModal);
+  $('importRunBtn').addEventListener('click', runImport);
+  $('importTemplateBtn').addEventListener('click', downloadImportTemplate);
+  $('importFileBtn').addEventListener('click', function(){ $('importFile').click(); });
+  $('importFile').addEventListener('change', function(e){
+    var f = e.target.files[0]; if(!f) return;
+    var r = new FileReader();
+    r.onload = function(){ $('importText').value = String(r.result).replace(/^﻿/, ''); toast('已加载文件，请核对后点「开始导入」'); };
+    r.readAsText(f); e.target.value = '';
+  });
+  $('importModal').addEventListener('click', function(e){ if(e.target === this) closeImportModal(); });
+
+  // ---- 点弹窗遮罩关闭 ----
+  $('visitModal').addEventListener('click', function(e){ if(e.target===this) closeVisitModal(); });
+  $('pwdModal').addEventListener('click', function(e){ if(e.target===this) closePwdModal(); });
+}
+
+function onListClick(e){
+  var el = e.target.closest('[data-id]');
+  if(!el) return;
+  // 若点击的是电话链接，不进入详情
+  if(e.target.closest('a[href^="tel:"]')) return;
+  showDetail(el.getAttribute('data-id'), 'view');
+}
+
+/* ---- 登录 ---- */
+function doLogin(){
+  var input = $('loginPwd');
+  if(input.value === loadPwd()){
+    setLogin(true);
+    $('loginErr').textContent = '';
+    input.value = '';
+    showApp();
+  } else {
+    $('loginErr').textContent = '密码错误';
+    input.classList.add('shake');
+    setTimeout(function(){ input.classList.remove('shake'); }, 450);
+    input.value = '';
+    input.focus();
+  }
+}
+function toggleEye(input, btn){
+  var show = input.type === 'password';
+  input.type = show ? 'text' : 'password';
+  btn.innerHTML = show ? eyeOffSvg() : eyeSvg();
+}
+function eyeSvg(){
+  return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+}
+function eyeOffSvg(){
+  return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19M1 1l22 22"/></svg>';
+}
+
+/* ---- 保存/删除客户 ---- */
+function saveCustomer(){
+  var name = $('f_name').value.trim();
+  var phone = $('f_phone').value.trim();
+  var town = $('f_town').value;
+  var level = (document.querySelector('#levelRadios input[name=level]:checked')||{}).value || '';
+
+  if(!name){ toast('请填写姓名'); $('f_name').focus(); return; }
+  if(!phone){ toast('请填写电话'); $('f_phone').focus(); return; }
+  if(!/^\d{11}$/.test(phone)){ toast('电话需为11位数字'); $('f_phone').focus(); return; }
+  if(!town){ toast('请选择乡镇'); $('f_town').focus(); return; }
+
+  var data = {
+    name: name, phone: phone, town: town,
+    address: $('f_address').value.trim(),
+    area: $('f_area').value === '' ? '' : parseFloat($('f_area').value),
+    floors: $('f_floors').value === '' ? '' : parseInt($('f_floors').value,10),
+    approval: $('f_approval').value,
+    startTime: $('f_startTime').value.trim(),
+    budget: $('f_budget').value.trim(),
+    intention: parseInt($('f_intention').value,10),
+    level: level,
+    isValid: $('f_isValid').value === '1',
+    isSigned: $('f_isSigned').value === '1',
+    remark: $('f_remark').value.trim()
+  };
+
+  if(detailMode === 'new'){
+    data.id = uid();
+    data.visits = [];
+    data.lastVisitTime = '';
+    data.createTime = nowStr();
+    data.updateTime = data.createTime;
+    customers.push(data);
+    toast('客户已新增');
+  } else {
+    var idx = customers.findIndex(function(x){ return x.id === currentId; });
+    if(idx < 0) return;
+    data.id = currentId;
+    data.visits = customers[idx].visits || [];
+    data.lastVisitTime = customers[idx].lastVisitTime || '';
+    data.createTime = customers[idx].createTime || nowStr();
+    data.updateTime = nowStr();
+    customers[idx] = data;
+    toast('已保存');
+  }
+  saveCustomers(customers);
+  currentId = data.id;
+  detailMode = 'view';
+  showDetail(data.id, 'view');
+}
+
+function deleteCurrent(){
+  var c = customers.find(function(x){ return x.id === currentId; });
+  if(!c) return;
+  if(!confirm('确定删除客户「'+c.name+'」？此操作不可恢复。')) return;
+  customers = customers.filter(function(x){ return x.id !== currentId; });
+  saveCustomers(customers);
+  toast('已删除');
+  renderList();
+  switchView('listView');
+}
+
+/* ---- 回访 ---- */
+function openVisitModal(){
+  $('visitContent').value = '';
+  $('visitNextDate').value = '';
+  $('visitModal').classList.add('active');
+  $('visitContent').focus();
+}
+function closeVisitModal(){ $('visitModal').classList.remove('active'); }
+function saveVisit(){
+  var content = $('visitContent').value.trim();
+  var nextDate = $('visitNextDate').value;
+  if(!content){ toast('请填写回访内容'); return; }
+  var idx = customers.findIndex(function(x){ return x.id === currentId; });
+  if(idx < 0) return;
+  var visit = { time: nowStr(), content: content, nextDate: nextDate };
+  customers[idx].visits = customers[idx].visits || [];
+  customers[idx].visits.push(visit);
+  customers[idx].lastVisitTime = visit.time;
+  customers[idx].updateTime = nowStr();
+  saveCustomers(customers);
+  closeVisitModal();
+  showDetail(currentId, 'view');
+  toast('回访已记录');
+}
+
+/* ---- 修改密码 ---- */
+function openPwdModal(){
+  $('authCode').value = ''; $('newPwd1').value = ''; $('newPwd2').value = '';
+  $('pwdErr').textContent = '';
+  // 恢复为密码框
+  document.querySelectorAll('#pwdModal .pwd-wrap input').forEach(function(i){ i.type='password'; });
+  document.querySelectorAll('#pwdModal [data-eye]').forEach(function(b){ b.innerHTML = eyeSvg(); });
+  $('pwdModal').classList.add('active');
+}
+function closePwdModal(){ $('pwdModal').classList.remove('active'); }
+function savePwdChange(){
+  var auth = $('authCode').value, n1 = $('newPwd1').value, n2 = $('newPwd2').value;
+  if(auth !== CHANGE_PWD_CODE){ $('pwdErr').textContent = '授权码错误'; return; }
+  if(n1.length < 4){ $('pwdErr').textContent = '新密码至少4位'; return; }
+  if(n1 !== n2){ $('pwdErr').textContent = '两次输入的新密码不一致'; return; }
+  savePwd(n1);
+  $('pwdErr').textContent = '';
+  closePwdModal();
+  toast('密码已修改');
+}
+
+/* ---- 导出 / 备份 / 恢复 ---- */
+function exportCsv(){
+  if(!customers.length){ toast('暂无数据可导出'); return; }
+  var head = ['姓名','电话','乡镇','详细地址','面积(㎡)','层数','有无审批','准备什么时候做','预算','意向度(%)','等级','客户状态','是否签单','回访次数','最近回访','创建时间','备注'];
+  function q(v){ v = v==null?'':String(v); return /[",\n]/.test(v) ? '"'+v.replace(/"/g,'""')+'"' : v; }
+  var lines = [head.join(',')];
+  customers.forEach(function(c){
+    var row = [
+      c.name, c.phone, c.town, c.address, c.area, c.floors, c.approval, c.startTime, c.budget,
+      c.intention, c.level, c.isValid?'有效':'无效', c.isSigned?'已签单':'未签单',
+      (c.visits||[]).length, c.lastVisitTime||'', c.createTime, c.remark
+    ].map(q).join(',');
+    lines.push(row);
+  });
+  var csv = '﻿' + lines.join('\r\n');
+  download('阳光明妹客户数据_'+dateStamp()+'.csv', csv, 'text/csv;charset=utf-8');
+  toast('已导出CSV');
+}
+function backupJson(){
+  var data = { version:1, exportedAt: nowStr(), customers: customers };
+  download('阳光明妹备份_'+dateStamp()+'.json', JSON.stringify(data, null, 2), 'application/json');
+  toast('已备份数据');
+}
+function restoreJson(e){
+  var file = e.target.files[0];
+  if(!file) return;
+  var reader = new FileReader();
+  reader.onload = function(){
+    try{
+      var data = JSON.parse(reader.result);
+      var list = Array.isArray(data) ? data : data.customers;
+      if(!Array.isArray(list)) throw new Error('格式不正确');
+      if(!confirm('将覆盖当前所有客户数据（共 '+list.length+' 条），确定恢复？')) return;
+      customers = list.map(normalizeCustomer);
+      saveCustomers(customers);
+      renderDashboard();
+      toast('数据已恢复');
+    }catch(err){ toast('恢复失败：文件格式不正确'); }
+  };
+  reader.readAsText(file);
+  e.target.value = '';
+}
+function normalizeCustomer(c){
+  return {
+    id: c.id || uid(), name: c.name||'', phone: c.phone||'', town: c.town||'', address: c.address||'',
+    area: c.area==null?'':c.area, floors: c.floors==null?'':c.floors, approval: c.approval||'已审批',
+    startTime: c.startTime||'', budget: c.budget||'', intention: c.intention==null?50:c.intention,
+    level: c.level||'B', isValid: c.isValid!==false, isSigned: !!c.isSigned, remark: c.remark||'',
+    visits: Array.isArray(c.visits)?c.visits:[], lastVisitTime: c.lastVisitTime||'',
+    createTime: c.createTime||nowStr(), updateTime: c.updateTime||nowStr()
+  };
+}
+function dateStamp(){
+  var d = new Date(); function p(n){ return (n<10?'0':'')+n; }
+  return d.getFullYear()+p(d.getMonth()+1)+p(d.getDate());
+}
+
+/* ---- 批量导入 ---- */
+function openImportModal(){
+  $('importText').value = '';
+  $('importMsg').textContent = '';
+  $('importModal').classList.add('active');
+}
+function closeImportModal(){ $('importModal').classList.remove('active'); }
+function detectDelim(text){ return text.indexOf('\t') >= 0 ? '\t' : ','; }
+function splitLine(line, delim){
+  if(delim === '\t') return line.split('\t').map(function(c){ return c.trim(); });
+  // 逗号分隔，支持双引号包裹
+  var cells = [], cur = '', inQ = false;
+  for(var i = 0; i < line.length; i++){
+    var ch = line[i];
+    if(inQ){
+      if(ch === '"'){ if(line[i+1] === '"'){ cur += '"'; i++; } else inQ = false; }
+      else cur += ch;
+    } else {
+      if(ch === '"') inQ = true;
+      else if(ch === ',' || ch === '，'){ cells.push(cur); cur = ''; }
+      else cur += ch;
+    }
+  }
+  cells.push(cur);
+  return cells.map(function(c){ return c.trim(); });
+}
+function parseImportText(text){
+  text = String(text || '').replace(/^﻿/, '');
+  var delim = detectDelim(text);
+  var lines = text.split(/\r?\n/).map(function(l){ return l.trim(); }).filter(function(l){ return l; });
+  if(!lines.length) return [];
+  var rows = lines.map(function(line){ return splitLine(line, delim); });
+  if(/^(姓名|name)$/i.test((rows[0][0] || '').trim())) rows.shift(); // 去掉表头
+  return rows;
+}
+function toNum(v){ v = (v == null ? '' : String(v)).trim(); if(v === '') return ''; var n = parseFloat(v); return isNaN(n) ? '' : n; }
+function clampInt(v){ v = (v == null ? '' : String(v)).trim(); if(v === '') return 50; var n = parseInt(v, 10); if(isNaN(n)) return 50; return Math.max(0, Math.min(100, n)); }
+function normalizeLevel(v){ v = (v == null ? '' : String(v)).trim().toUpperCase(); return 'SABC'.indexOf(v) >= 0 ? v : 'B'; }
+function toBool(v, def){
+  v = (v == null ? '' : String(v)).trim();
+  if(v === '') return def;
+  if(/^(1|true|有效|已签单|是|yes|y)$/i.test(v)) return true;
+  if(/^(0|false|无效|未签单|否|no|n)$/i.test(v)) return false;
+  return def;
+}
+function inArr(v, arr){ v = (v == null ? '' : String(v)).trim(); return arr.indexOf(v) >= 0; }
+function runImport(){
+  var text = $('importText').value;
+  var rows = parseImportText(text);
+  if(!rows.length){ $('importMsg').style.color = '#dc2626'; $('importMsg').textContent = '没有可导入的数据，请先粘贴或选择 CSV 文件'; return; }
+  var added = 0, skipped = 0, errs = [];
+  rows.forEach(function(cells, i){
+    var lineNo = i + 2;
+    var name = (cells[0] || '').trim(), phone = (cells[1] || '').trim(), town = (cells[2] || '').trim();
+    if(!name){ errs.push('第'+lineNo+'行缺姓名'); skipped++; return; }
+    if(!/^\d{11}$/.test(phone)){ errs.push('第'+lineNo+'行电话需11位数字'); skipped++; return; }
+    if(!town){ errs.push('第'+lineNo+'行缺乡镇'); skipped++; return; }
+    var c = {
+      id: uid(), name: name, phone: phone, town: town,
+      address: (cells[3] || '').trim(),
+      area: toNum(cells[4]), floors: toNum(cells[5]),
+      approval: inArr(cells[6], APPROVALS) ? (cells[6] || '').trim() : '已审批',
+      startTime: (cells[7] || '').trim(), budget: (cells[8] || '').trim(),
+      intention: clampInt(cells[9]), level: normalizeLevel(cells[10]),
+      isValid: toBool(cells[11], true), isSigned: toBool(cells[12], false),
+      remark: (cells[13] || '').trim(),
+      visits: [], lastVisitTime: '', createTime: nowStr(), updateTime: nowStr()
+    };
+    customers.push(c); added++;
+  });
+  saveCustomers(customers);
+  var msg = '成功导入 ' + added + ' 条客户';
+  if(skipped) msg += '，跳过 ' + skipped + ' 条';
+  if(errs.length) msg += '（' + errs.slice(0, 3).join('；') + (errs.length > 3 ? ' 等' : '') + '）';
+  $('importMsg').style.color = skipped ? '#dc2626' : '#059669';
+  $('importMsg').textContent = msg;
+  if(added > 0){ $('importText').value = ''; renderDashboard(); renderList(); }
+  toast(msg);
+}
+function downloadImportTemplate(){
+  var head = ['姓名','电话','乡镇','详细地址','面积','层数','有无审批','准备什么时候做','预算','意向度','等级','客户状态','是否签单','备注'];
+  var example = ['张三','13800001111','汤沟镇','街道村三组','150','2','已审批','2026年开春','30-40万','90','S','有效','未签单',''];
+  var csv = '﻿' + head.join(',') + '\r\n' + example.join(',');
+  download('阳光明妹导入模板.csv', csv, 'text/csv;charset=utf-8');
+  toast('已下载模板');
+}
+
+/* ---- 视图初始化 ---- */
+function showApp(){
+  $('loginView').style.display = 'none';
+  $('loginView').classList.remove('active');
+  $('appView').style.display = 'block';
+  renderDashboard();
+  switchView('dashboardView');
+}
+function showLogin(){
+  $('appView').style.display = 'none';
+  $('loginView').style.display = 'flex';
+  $('loginView').classList.add('active');
+  $('loginPwd').value = '';
+  $('loginErr').textContent = '';
+}
+
+/* =========================================================================
+ * 演示数据（仅首次打开、localStorage 无数据时写入，之后可正常删除）
+ * ========================================================================= */
+function seedDemoData(){
+  if(localStorage.getItem(LS_KEY_CUSTOMERS) !== null) return; // 已初始化过则跳过
+  var demo = [
+    {
+      id: uid(), name: '张三', phone: '13812345678', town: '汤沟镇',
+      address: '汤沟镇街道村三组', area: 150, floors: 2, approval: '已审批',
+      startTime: '2026年开春', budget: '30-40万', intention: 90, level: 'S',
+      isValid: true, isSigned: false, remark: '自建房，主推两层户型',
+      visits: [{ time: '2026-11-28 10:30', content: '电话沟通，客户意向高，约下周看场地', nextDate: '2026-12-05' }],
+      lastVisitTime: '2026-11-28 10:30', createTime: '2026-11-20 09:00', updateTime: '2026-11-28 10:30'
+    },
+    {
+      id: uid(), name: '李四', phone: '13912345678', town: '横埠镇',
+      address: '横埠镇新建路', area: 120, floors: 3, approval: '办理中',
+      startTime: '2026年夏天', budget: '25-35万', intention: 75, level: 'A',
+      isValid: true, isSigned: true, remark: '已签合同，等审批',
+      visits: [{ time: '2026-11-30 15:20', content: '已签约，确认开工时间', nextDate: '2026-12-10' }],
+      lastVisitTime: '2026-11-30 15:20', createTime: '2026-11-22 14:00', updateTime: '2026-11-30 15:20'
+    },
+    {
+      id: uid(), name: '王五', phone: '13712345678', town: '枞阳镇',
+      address: '枞阳镇某村二组', area: 100, floors: 2, approval: '未审批',
+      startTime: '待定', budget: '20万左右', intention: 30, level: 'C',
+      isValid: false, isSigned: false, remark: '明确不做，转介绍跟进',
+      visits: [],
+      lastVisitTime: '', createTime: '2026-11-25 11:00', updateTime: '2026-11-25 11:00'
+    }
+  ];
+  saveCustomers(demo);
+}
+
+/* =========================================================================
+ * 启动
+ * ========================================================================= */
+function init(){
+  loadPwd(); // 首次打开自动写入初始密码
+  seedDemoData(); // 首次打开写入 3 个演示客户
+  // 填充乡镇下拉
+  var townOptions = TOWNS.map(function(t){ return '<option value="'+esc(t)+'">'+esc(t)+'</option>'; }).join('');
+  $('f_town').innerHTML = townOptions;
+  $('filterTown').innerHTML = '<option value="">全部乡镇</option>' + townOptions;
+  // 眼睛图标初始
+  $('loginEye').innerHTML = eyeSvg();
+  document.querySelectorAll('[data-eye]').forEach(function(b){ b.innerHTML = eyeSvg(); });
+
+  customers = loadCustomers().map(normalizeCustomer);
+
+  bindEvents();
+
+  if(isLoggedIn()){ showApp(); }
+  else { showLogin(); }
+}
+
+init();
+</script>
+</body>
+</html>
