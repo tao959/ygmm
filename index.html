@@ -187,7 +187,7 @@ a{color:var(--blue1);text-decoration:none;}
 /* ===== 大按钮 / 工具区 ===== */
 .big-entry{margin-bottom:16px;}
 .tool-row{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px;}
-@media(min-width:700px){.tool-row{grid-template-columns:repeat(5,1fr);}}
+@media(min-width:700px){.tool-row{grid-template-columns:repeat(3,1fr);}}
 
 /* ===== 地区分布榜 ===== */
 .town-row{display:flex;align-items:center;gap:10px;margin-bottom:12px;}
@@ -409,6 +409,7 @@ tbody tr:last-child td{border-bottom:none;}
         <button class="btn ghost" id="restoreBtn">📂 恢复数据</button>
         <button class="btn ghost" id="importBtnDash">📥 批量导入</button>
         <button class="btn ghost" id="changePwdBtn">🔑 修改密码</button>
+        <button class="btn ghost" id="syncBtn">☁ 云同步</button>
       </div>
     </div>
   </div>
@@ -642,6 +643,32 @@ tbody tr:last-child td{border-bottom:none;}
 </div>
 <input type="file" id="importFile" accept=".csv,text/csv,text/plain" style="display:none;">
 
+<!-- ==================== 弹窗：云同步（GitHub Gist） ==================== -->
+<div class="modal-overlay" id="syncModal">
+  <div class="modal">
+    <div class="modal-title">云同步（存到 GitHub）</div>
+    <div class="import-help">
+      把你的客户数据存成 GitHub 上的一个 Gist 文件，换设备时取回。<br>
+      需要 GitHub token（仅勾 <b>gist</b> 权限，只存在你本机浏览器，不写入源码）。<br>
+      <span class="muted">建议：每次新增/修改后点「上传」；换设备时点「下载」。</span>
+    </div>
+    <div class="muted" id="syncLastTime" style="font-size:12px;margin:8px 0;"></div>
+    <div class="field">
+      <label>GitHub Token（gist 权限）</label>
+      <div class="pwd-wrap"><input type="password" id="gistToken" placeholder="ghp_..."><button class="eye" data-eye type="button"></button></div>
+    </div>
+    <div class="field">
+      <label>数据文件 Gist ID（首次上传后自动生成）</label>
+      <input type="text" id="gistId" placeholder="首次上传后自动填入">
+    </div>
+    <div class="form-actions" style="margin-top:6px;">
+      <button class="btn" id="syncUploadBtn">☁ 上传到云端</button>
+      <button class="btn ghost" id="syncDownloadBtn">⬇ 从云端下载</button>
+    </div>
+    <div class="login-err" id="syncMsg" style="margin:12px 0 0;"></div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script>
@@ -686,6 +713,9 @@ var LS_KEY_PWD = 'ygmm_pwd';
 var LS_KEY_LOGIN = 'ygmm_login';
 var INIT_PWD = 'ygmm666';
 var CHANGE_PWD_CODE = 'zhutao666'; // 修改密码授权码（独立于登录密码）
+var LS_GIST_TOKEN = 'ygmm_gist_token';   // 云同步：GitHub token（仅 gist 权限，存本机浏览器）
+var LS_GIST_ID = 'ygmm_gist_id';         // 云同步：Gist 文件 ID
+var LS_GIST_TIME = 'ygmm_gist_time';     // 云同步：上次同步时间
 
 function loadCustomers(){
   try{ var s = localStorage.getItem(LS_KEY_CUSTOMERS); return s ? JSON.parse(s) : []; }
@@ -1069,6 +1099,15 @@ function bindEvents(){
   });
   $('importModal').addEventListener('click', function(e){ if(e.target === this) closeImportModal(); });
 
+  // ---- 云同步 ----
+  $('syncBtn').addEventListener('click', openSyncModal);
+  $('syncUploadBtn').addEventListener('click', syncUpload);
+  $('syncDownloadBtn').addEventListener('click', syncDownload);
+  $('syncModal').addEventListener('click', function(e){ if(e.target === this) closeSyncModal(); });
+  document.querySelectorAll('#syncModal [data-eye]').forEach(function(btn){
+    btn.addEventListener('click', function(){ toggleEye(btn.previousElementSibling, btn); });
+  });
+
   // ---- 点弹窗遮罩关闭 ----
   $('visitModal').addEventListener('click', function(e){ if(e.target===this) closeVisitModal(); });
   $('pwdModal').addEventListener('click', function(e){ if(e.target===this) closePwdModal(); });
@@ -1361,6 +1400,85 @@ function downloadImportTemplate(){
   var csv = '﻿' + head.join(',') + '\r\n' + example.join(',');
   download('阳光明妹导入模板.csv', csv, 'text/csv;charset=utf-8');
   toast('已下载模板');
+}
+
+/* ---- 云同步（GitHub Gist） ---- */
+var GIST_FILENAME = 'ygmm-customers.json';
+function openSyncModal(){
+  $('gistToken').value = localStorage.getItem(LS_GIST_TOKEN) || '';
+  $('gistId').value = localStorage.getItem(LS_GIST_ID) || '';
+  var lt = localStorage.getItem(LS_GIST_TIME);
+  $('syncLastTime').textContent = lt ? '上次同步：' + lt : '尚未同步过';
+  $('syncMsg').textContent = '';
+  $('gistToken').type = 'password';
+  document.querySelectorAll('#syncModal [data-eye]').forEach(function(b){ b.innerHTML = eyeSvg(); });
+  $('syncModal').classList.add('active');
+}
+function closeSyncModal(){ $('syncModal').classList.remove('active'); }
+function syncMsg(t, ok){
+  var el = $('syncMsg');
+  el.style.color = ok ? '#059669' : '#dc2626';
+  el.textContent = t;
+}
+async function syncUpload(){
+  var token = $('gistToken').value.trim();
+  var gistId = $('gistId').value.trim();
+  if(!token){ syncMsg('请先填写 GitHub token（gist 权限）', false); return; }
+  localStorage.setItem(LS_GIST_TOKEN, token);
+  syncMsg('正在上传…', true);
+  var payload = JSON.stringify({ version: 2, updatedAt: nowStr(), customers: customers }, null, 2);
+  var body = { description: '阳光明妹客户系统 - 云备份数据', public: false, files: {} };
+  body.files[GIST_FILENAME] = { content: payload };
+  var url, method;
+  if(gistId){ url = 'https://api.github.com/gists/' + encodeURIComponent(gistId); method = 'PATCH'; }
+  else { url = 'https://api.github.com/gists'; method = 'POST'; }
+  try{
+    var resp = await fetch(url, {
+      method: method,
+      headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    var data = await resp.json();
+    if(resp.ok){
+      var id = data.id || gistId;
+      if(id){ localStorage.setItem(LS_GIST_ID, id); $('gistId').value = id; }
+      var t = nowStr(); localStorage.setItem(LS_GIST_TIME, t);
+      $('syncLastTime').textContent = '上次同步：' + t;
+      syncMsg('✓ 已上传到云端（共 ' + customers.length + ' 条），Gist ID: ' + id, true);
+      toast('已上传到云端');
+    } else {
+      syncMsg('上传失败：' + (data.message || ('HTTP ' + resp.status)), false);
+    }
+  }catch(e){ syncMsg('上传失败：' + e.message, false); }
+}
+async function syncDownload(){
+  var token = $('gistToken').value.trim();
+  var gistId = $('gistId').value.trim();
+  if(!token){ syncMsg('请先填写 GitHub token（gist 权限）', false); return; }
+  if(!gistId){ syncMsg('请填写 Gist ID（首次上传后会自动生成）', false); return; }
+  localStorage.setItem(LS_GIST_TOKEN, token);
+  localStorage.setItem(LS_GIST_ID, gistId);
+  syncMsg('正在下载…', true);
+  try{
+    var resp = await fetch('https://api.github.com/gists/' + encodeURIComponent(gistId), {
+      headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json' }
+    });
+    var data = await resp.json();
+    if(!resp.ok){ syncMsg('下载失败：' + (data.message || ('HTTP ' + resp.status)), false); return; }
+    var file = data.files && data.files[GIST_FILENAME];
+    if(!file || !file.content){ syncMsg('云端未找到数据文件 ' + GIST_FILENAME, false); return; }
+    var parsed = JSON.parse(file.content);
+    var list = Array.isArray(parsed) ? parsed : (parsed.customers || null);
+    if(!Array.isArray(list)){ syncMsg('云端数据格式不正确', false); return; }
+    if(!confirm('将从云端下载 ' + list.length + ' 条客户，覆盖本机当前数据（' + customers.length + ' 条），确定？')) return;
+    customers = list.map(normalizeCustomer);
+    saveCustomers(customers);
+    renderDashboard(); renderList();
+    var t = nowStr(); localStorage.setItem(LS_GIST_TIME, t);
+    $('syncLastTime').textContent = '上次同步：' + t;
+    syncMsg('✓ 已从云端恢复 ' + customers.length + ' 条客户', true);
+    toast('已从云端恢复数据');
+  }catch(e){ syncMsg('下载失败：' + e.message, false); }
 }
 
 /* ---- 视图初始化 ---- */
