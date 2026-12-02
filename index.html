@@ -786,6 +786,7 @@ function renderTownChart(){
   var box = $('townChart');
   var map = {};
   customers.forEach(function(c){
+    if(!c.town) return;
     map[c.town] = map[c.town] || {count:0, signed:0};
     map[c.town].count++;
     if(c.isSigned) map[c.town].signed++;
@@ -1311,12 +1312,19 @@ function parseImportText(text){
   var lines = text.split(/\r?\n/).map(function(l){ return l.trim(); }).filter(function(l){ return l; });
   if(!lines.length) return [];
   var rows = lines.map(function(line){ return splitLine(line, delim); });
-  if(/^(姓名|name)$/i.test((rows[0][0] || '').trim())) rows.shift(); // 去掉表头
+  if(/^(姓名|name)$/i.test((rows[0][0] || '').trim()) || (rows[0][1] || '').trim() === '电话') rows.shift(); // 去掉表头
   return rows;
 }
-function toNum(v){ v = (v == null ? '' : String(v)).trim(); if(v === '') return ''; var n = parseFloat(v); return isNaN(n) ? '' : n; }
+function toNum(v){
+  v = (v == null ? '' : String(v)).trim();
+  if(v === '') return '';
+  var m = v.match(/^(\d+(?:\.\d+)?)\s*[xX*×]\s*(\d+(?:\.\d+)?)$/);
+  if(m) return Math.round(parseFloat(m[1]) * parseFloat(m[2]) * 100) / 100;
+  var n = parseFloat(v);
+  return isNaN(n) ? '' : n;
+}
 function clampInt(v){ v = (v == null ? '' : String(v)).trim(); if(v === '') return 50; var n = parseInt(v, 10); if(isNaN(n)) return 50; return Math.max(0, Math.min(100, n)); }
-function normalizeLevel(v){ v = (v == null ? '' : String(v)).trim().toUpperCase(); return 'SABC'.indexOf(v) >= 0 ? v : 'B'; }
+function normalizeLevel(v){ v = (v == null ? '' : String(v)).trim().toUpperCase(); if(v === '') return 'B'; return 'SABC'.indexOf(v) >= 0 ? v : 'B'; }
 function toBool(v, def){
   v = (v == null ? '' : String(v)).trim();
   if(v === '') return def;
@@ -1325,6 +1333,17 @@ function toBool(v, def){
   return def;
 }
 function inArr(v, arr){ v = (v == null ? '' : String(v)).trim(); return arr.indexOf(v) >= 0; }
+var TOWN_ALIAS = {
+  '枞阳':'枞阳镇','汤沟':'汤沟镇','横埠':'横埠镇','老洲':'老洲镇','陈瑶湖':'陈瑶湖镇','周潭':'周潭镇',
+  '钱铺':'钱铺镇','项铺':'项铺镇','白湖':'白湖乡','金社':'金社镇','会宫':'会宫镇','官埠桥':'官埠桥镇',
+  '义津':'义津镇','浮山':'浮山镇','钱桥':'钱桥镇','麒麟':'麒麟镇','雨坛':'雨坛镇','铁铜':'铁铜乡',
+  '凤仪':'凤仪乡','长沙':'长沙乡','白柳':'白柳镇'
+};
+function normalizeTown(t){
+  t = (t == null ? '' : String(t)).trim();
+  if(t === '') return '';
+  return TOWN_ALIAS[t] || t;
+}
 function runImport(){
   var text = $('importText').value;
   var rows = parseImportText(text);
@@ -1332,19 +1351,22 @@ function runImport(){
   var added = 0, skipped = 0, errs = [];
   rows.forEach(function(cells, i){
     var lineNo = i + 2;
-    var name = (cells[0] || '').trim(), phone = (cells[1] || '').trim(), town = (cells[2] || '').trim();
+    var name = (cells[0] || '').trim(), phone = (cells[1] || '').trim(), town = normalizeTown(cells[2]);
     if(!name){ errs.push('第'+lineNo+'行缺姓名'); skipped++; return; }
-    if(!/^\d{11}$/.test(phone)){ errs.push('第'+lineNo+'行电话需11位数字'); skipped++; return; }
-    if(!town){ errs.push('第'+lineNo+'行缺乡镇'); skipped++; return; }
+    var areaRaw = (cells[4] || '').trim();
+    var areaNum = toNum(areaRaw);
+    var areaExtra = (areaRaw && areaNum === '') ? areaRaw : '';
+    var remarkBase = (cells[13] || '').trim();
+    var remark = remarkBase + (areaExtra ? (remarkBase ? '；' : '') + areaExtra : '');
     var c = {
       id: uid(), name: name, phone: phone, town: town,
       address: (cells[3] || '').trim(),
-      area: toNum(cells[4]), floors: toNum(cells[5]),
-      approval: inArr(cells[6], APPROVALS) ? (cells[6] || '').trim() : '已审批',
+      area: areaNum, floors: toNum(cells[5]),
+      approval: inArr(cells[6], APPROVALS) ? (cells[6] || '').trim() : '未审批',
       startTime: (cells[7] || '').trim(), budget: (cells[8] || '').trim(),
       intention: clampInt(cells[9]), level: normalizeLevel(cells[10]),
       isValid: toBool(cells[11], true), isSigned: toBool(cells[12], false),
-      remark: (cells[13] || '').trim(),
+      remark: remark,
       visits: [], lastVisitTime: '', createTime: nowStr(), updateTime: nowStr()
     };
     customers.push(c); added++;
