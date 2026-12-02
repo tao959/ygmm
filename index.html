@@ -317,6 +317,10 @@ tbody tr:last-child td{border-bottom:none;}
 .visit-item .v-next{font-size:12px;color:#059669;margin-top:6px;font-weight:600;}
 .empty{padding:26px;text-align:center;color:var(--muted);font-size:13px;}
 .import-help{font-size:12px;color:var(--muted);background:#f8fbff;border:1px solid #e8f0fe;border-radius:8px;padding:10px 12px;line-height:1.7;}
+.sel-box{display:flex;align-items:center;flex-shrink:0;}
+.sel-box input{width:18px;height:18px;accent-color:var(--blue2);cursor:pointer;}
+.batch-bar{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#fff;border-radius:14px;box-shadow:var(--shadow-hover);padding:10px 14px;display:flex;align-items:center;gap:10px;z-index:90;}
+.batch-count{font-size:14px;font-weight:700;color:var(--text);white-space:nowrap;}
 
 /* ===== 弹窗 ===== */
 .modal-overlay{
@@ -421,6 +425,7 @@ tbody tr:last-child td{border-bottom:none;}
         <span class="app-title">客户管理</span>
         <div class="spacer"></div>
         <button class="btn ghost btn-sm" id="importBtn">批量导入</button>
+        <button class="btn ghost btn-sm" id="batchBtn">批量删除</button>
         <button class="btn btn-sm" id="addCustomerBtn">＋ 新增客户</button>
       </div>
 
@@ -441,7 +446,7 @@ tbody tr:last-child td{border-bottom:none;}
       <div class="list-cards" id="listCards"></div>
       <div class="table-wrap">
         <table>
-          <thead><tr>
+          <thead><tr id="listTableHead">
             <th>姓名</th><th>等级</th><th>电话</th><th>乡镇</th><th>面积/层数</th><th>签单</th><th>最近回访</th>
           </tr></thead>
           <tbody id="listTableBody"></tbody>
@@ -642,6 +647,13 @@ tbody tr:last-child td{border-bottom:none;}
 </div>
 <input type="file" id="importFile" accept=".csv,text/csv,text/plain" style="display:none;">
 
+<!-- 批量删除操作栏 -->
+<div class="batch-bar" id="batchBar" style="display:none;">
+  <span class="batch-count" id="batchCount">已选 0 项</span>
+  <button class="btn danger btn-sm" id="batchDeleteBtn">删除所选</button>
+  <button class="btn ghost btn-sm" id="batchCancelBtn">取消</button>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script>
@@ -715,6 +727,8 @@ var customers = [];
 var currentId = null;   // 当前详情页客户 id；null 表示新增
 var detailMode = 'view'; // view / edit / new
 var filters = { kw:'', level:'', town:'', valid:'', signed:'' };
+var selectMode = false;   // 批量删除选择模式
+var selectedIds = [];     // 已勾选的客户 id 列表
 
 /* =========================================================================
  * 工具
@@ -823,13 +837,17 @@ function renderList(){
   });
 
   $('listEmpty').style.display = list.length ? 'none' : 'block';
+  $('listTableHead').innerHTML = (selectMode ? '<th style="width:36px;"></th>' : '') +
+    '<th>姓名</th><th>等级</th><th>电话</th><th>乡镇</th><th>面积/层数</th><th>签单</th><th>最近回访</th>';
 
   // 手机卡片
   $('listCards').innerHTML = list.map(function(c){
     var areaFloors = [c.area||c.area===0 ? c.area+'㎡' : '—', c.floors||c.floors===0 ? c.floors+'层' : '—'].filter(function(x){return x!=='—' && x!=='';}).join(' / ') || '面积/层数未填';
     if(!(c.area || c.floors)) areaFloors = '面积/层数未填';
     return '<div class="cust-card" data-id="'+c.id+'">' +
-      '<div class="top"><span class="lv-tag lv-'+esc(c.level)+'">'+esc(c.level)+'</span>' +
+      '<div class="top">' +
+      (selectMode ? '<label class="sel-box"><input type="checkbox" data-sel="'+c.id+'" '+(selectedIds.indexOf(c.id)>=0?'checked':'')+'></label>' : '') +
+      '<span class="lv-tag lv-'+esc(c.level)+'">'+esc(c.level)+'</span>' +
       '<span class="cust-name">'+esc(c.name)+'</span>' +
       '<a class="cust-phone" href="tel:'+esc(c.phone)+'">'+esc(c.phone)+'</a></div>' +
       '<div class="mid"><span>📍 '+esc(c.town)+'</span><span>📐 '+esc(areaFloors)+'</span></div>' +
@@ -841,6 +859,7 @@ function renderList(){
   $('listTableBody').innerHTML = list.map(function(c){
     var areaFloors = [c.area||c.area===0 ? c.area+'㎡' : '', c.floors||c.floors===0 ? c.floors+'层' : ''].filter(Boolean).join(' / ') || '—';
     return '<tr data-id="'+c.id+'">' +
+      (selectMode ? '<td><label class="sel-box"><input type="checkbox" data-sel="'+c.id+'" '+(selectedIds.indexOf(c.id)>=0?'checked':'')+'></label></td>' : '') +
       '<td style="font-weight:700;">'+esc(c.name)+'</td>' +
       '<td><span class="lv-tag lv-'+esc(c.level)+'">'+esc(c.level)+'</span></td>' +
       '<td class="cust-phone-td"><a href="tel:'+esc(c.phone)+'">'+esc(c.phone)+'</a></td>' +
@@ -857,6 +876,48 @@ function badge(c){
 }
 function signedBadge(c){
   return c.isSigned ? '<span class="badge signed">已签单</span>' : '<span class="badge unsign">未签单</span>';
+}
+
+/* 批量删除 */
+function toggleSelect(id){
+  var idx = selectedIds.indexOf(id);
+  if(idx >= 0){ selectedIds.splice(idx, 1); }
+  else { selectedIds.push(id); }
+  updateBatchUI();
+}
+function updateBatchUI(){
+  $('batchBar').style.display = selectMode ? 'flex' : 'none';
+  $('batchCount').textContent = '已选 ' + selectedIds.length + ' 项';
+  $('batchDeleteBtn').disabled = selectedIds.length === 0;
+  $('batchBtn').textContent = selectMode ? '退出选择' : '批量删除';
+}
+function toggleSelectMode(){
+  if(selectMode){ exitSelectMode(); }
+  else { selectMode = true; selectedIds = []; updateBatchUI(); renderList(); }
+}
+function exitSelectMode(){
+  selectMode = false;
+  selectedIds = [];
+  updateBatchUI();
+  renderList();
+}
+function batchDelete(){
+  if(!selectedIds.length){ toast('请先勾选要删除的客户'); return; }
+  var n = selectedIds.length;
+  if(!confirm('确定删除选中的 ' + n + ' 位客户？此操作不可恢复。')) return;
+  customers = customers.filter(function(c){ return selectedIds.indexOf(c.id) < 0; });
+  saveCustomers(customers);
+  selectMode = false;
+  selectedIds = [];
+  updateBatchUI();
+  renderList();
+  renderDashboard();
+  toast('已删除 ' + n + ' 位客户');
+}
+function onSelectChange(e){
+  var cb = e.target.closest('[data-sel]');
+  if(!cb) return;
+  toggleSelect(cb.getAttribute('data-sel'));
 }
 
 /* 详情页 */
@@ -1007,8 +1068,8 @@ function bindEvents(){
   $('changePwdBtn').addEventListener('click', openPwdModal);
 
   // ---- 列表 ----
-  $('backHomeBtn').addEventListener('click', function(){ renderDashboard(); switchView('dashboardView'); });
-  $('addCustomerBtn').addEventListener('click', function(){ showDetail(null, 'new'); });
+  $('backHomeBtn').addEventListener('click', function(){ selectMode = false; selectedIds = []; updateBatchUI(); renderDashboard(); switchView('dashboardView'); });
+  $('addCustomerBtn').addEventListener('click', function(){ selectMode = false; selectedIds = []; updateBatchUI(); showDetail(null, 'new'); });
   $('searchInput').addEventListener('input', function(){ filters.kw = this.value.trim(); renderList(); });
   $('filterLevel').addEventListener('change', function(){ filters.level = this.value; renderList(); });
   $('filterTown').addEventListener('change', function(){ filters.town = this.value; renderList(); });
@@ -1017,6 +1078,12 @@ function bindEvents(){
   // 列表点击（卡片 + 表格，事件委托）
   $('listCards').addEventListener('click', onListClick);
   $('listTableBody').addEventListener('click', onListClick);
+  // ---- 批量删除 ----
+  $('batchBtn').addEventListener('click', toggleSelectMode);
+  $('batchCancelBtn').addEventListener('click', exitSelectMode);
+  $('batchDeleteBtn').addEventListener('click', batchDelete);
+  $('listCards').addEventListener('change', onSelectChange);
+  $('listTableBody').addEventListener('change', onSelectChange);
 
   // ---- 详情 ----
   $('backListBtn').addEventListener('click', function(){ renderList(); switchView('listView'); });
@@ -1081,8 +1148,15 @@ function bindEvents(){
 function onListClick(e){
   var el = e.target.closest('[data-id]');
   if(!el) return;
-  // 若点击的是电话链接，不进入详情
   if(e.target.closest('a[href^="tel:"]')) return;
+  if(selectMode){
+    if(e.target.closest('[data-sel]')) return; // 交给 change 事件处理
+    var id = el.getAttribute('data-id');
+    toggleSelect(id);
+    var cb = el.querySelector('[data-sel]');
+    if(cb) cb.checked = (selectedIds.indexOf(id) >= 0);
+    return;
+  }
   showDetail(el.getAttribute('data-id'), 'view');
 }
 
