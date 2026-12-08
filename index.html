@@ -1379,9 +1379,16 @@ function dateStamp(){
 }
 
 /* ---- 打印客户总表（A4 横向紧凑表格） ---- */
+function levelRank(l){
+  if(l === 'S') return 0;
+  if(l === 'A') return 1;
+  if(l === 'B') return 2;
+  if(l === 'C') return 3;
+  return 4;
+}
 function renderPrintAll(){
   var list = customers.slice().sort(function(a,b){
-    return (a.town||'').localeCompare(b.town||'') || (a.name||'').localeCompare(b.name||'');
+    return levelRank(a.level) - levelRank(b.level) || (a.name||'').localeCompare(b.name||'');
   });
   var html = '<div class="print-title">阳光明妹 · 客户总表</div>' +
     '<div class="print-sub">共 ' + customers.length + ' 位客户　·　打印时间：' + nowStr() + '</div>' +
