@@ -187,7 +187,7 @@ a{color:var(--blue1);text-decoration:none;}
 /* ===== 大按钮 / 工具区 ===== */
 .big-entry{margin-bottom:16px;}
 .tool-row{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px;}
-@media(min-width:700px){.tool-row{grid-template-columns:repeat(5,1fr);}}
+@media(min-width:700px){.tool-row{grid-template-columns:repeat(3,1fr);}}
 
 /* ===== 地区分布榜 ===== */
 .town-row{display:flex;align-items:center;gap:10px;margin-bottom:12px;}
@@ -350,21 +350,30 @@ tbody tr:last-child td{border-bottom:none;}
 .readonly-view .v{flex:1;word-break:break-all;}
 
 /* ===== 打印样式 ===== */
-#printArea{display:none;}
+#printArea,#printAllArea{display:none;}
 @media print{
   body{background:#fff !important;}
   .no-print,.topbar,.filter-bar,.talk-section,.form-actions,.btn,
   .big-entry,.tool-row,#loginView,#listView,#dashboardView,#formCard{display:none !important;}
-  #printArea{display:block !important;}
   .container{max-width:none;padding:0;}
+  #printArea,#printAllArea{display:none !important;}
+  body.print-all #detailView{display:none !important;}
+  body.print-all #printAllArea{display:block !important;}
+  body:not(.print-all) #printArea{display:block !important;}
   .print-title{font-size:20px;font-weight:800;text-align:center;margin-bottom:6px;}
   .print-sub{text-align:center;font-size:12px;color:#666;margin-bottom:16px;}
   .print-table{width:100%;border-collapse:collapse;font-size:12px;margin-bottom:16px;}
   .print-table td,.print-table th{border:1px solid #bbb;padding:6px 8px;}
   .print-table th{background:#f0f0f0;font-weight:700;}
   .print-h{font-size:14px;font-weight:800;margin:14px 0 6px;}
+  .print-all-table{font-size:8px;line-height:1.3;}
+  .print-all-table th,.print-all-table td{border:1px solid #888;padding:2px 3px;vertical-align:top;word-break:break-all;text-align:left;}
+  .print-all-table th{background:#f0f0f0;text-align:center;font-weight:700;}
+  .print-all-table tr{page-break-inside:avoid;}
+  .print-all-table td.rk{white-space:pre-wrap;}
 }
 </style>
+<style id="printPageStyle"></style>
 </head>
 <body>
 
@@ -413,6 +422,7 @@ tbody tr:last-child td{border-bottom:none;}
         <button class="btn ghost" id="restoreBtn">📂 恢复数据</button>
         <button class="btn ghost" id="importBtnDash">📥 批量导入</button>
         <button class="btn ghost" id="changePwdBtn">🔑 修改密码</button>
+        <button class="btn ghost" id="printAllBtn">🖨 打印总表</button>
       </div>
     </div>
   </div>
@@ -574,6 +584,9 @@ tbody tr:last-child td{border-bottom:none;}
       <div id="printArea"></div>
     </div>
   </div>
+
+  <!-- 全部客户总表打印区 -->
+  <div id="printAllArea"></div>
 </div>
 
 <!-- ==================== 弹窗：添加回访 ==================== -->
@@ -1066,6 +1079,8 @@ function bindEvents(){
   $('backupBtn').addEventListener('click', backupJson);
   $('restoreBtn').addEventListener('click', function(){ $('restoreFile').click(); });
   $('changePwdBtn').addEventListener('click', openPwdModal);
+  $('printAllBtn').addEventListener('click', printAll);
+  window.addEventListener('afterprint', function(){ document.body.classList.remove('print-all'); $('printPageStyle').textContent = ''; });
 
   // ---- 列表 ----
   $('backHomeBtn').addEventListener('click', function(){ selectMode = false; selectedIds = []; updateBatchUI(); renderDashboard(); switchView('dashboardView'); });
@@ -1088,7 +1103,11 @@ function bindEvents(){
   // ---- 详情 ----
   $('backListBtn').addEventListener('click', function(){ renderList(); switchView('listView'); });
   $('editBtn').addEventListener('click', function(){ detailMode='edit'; showDetail(currentId,'edit'); });
-  $('printBtn').addEventListener('click', function(){ window.print(); });
+  $('printBtn').addEventListener('click', function(){
+    document.body.classList.remove('print-all');
+    $('printPageStyle').textContent = '@page{size:A4;margin:10mm}';
+    window.print();
+  });
   $('deleteBtn').addEventListener('click', deleteCurrent);
   $('saveBtn').addEventListener('click', saveCustomer);
   $('cancelBtn').addEventListener('click', function(){
@@ -1298,16 +1317,21 @@ function savePwdChange(){
 }
 
 /* ---- 导出 / 备份 / 恢复 ---- */
+function formatVisits(visits){
+  return (visits||[]).slice().sort(function(a,b){ return (a.time||'').localeCompare(b.time||''); }).map(function(v){
+    return v.time + ' ' + v.content + (v.nextDate ? '（下次:' + v.nextDate + '）' : '');
+  }).join('；');
+}
 function exportCsv(){
   if(!customers.length){ toast('暂无数据可导出'); return; }
-  var head = ['姓名','电话','乡镇','详细地址','面积(㎡)','层数','有无审批','准备什么时候做','预算','意向度(%)','等级','客户状态','是否签单','回访次数','最近回访','创建时间','备注'];
+  var head = ['姓名','电话','乡镇','详细地址','面积(㎡)','层数','有无审批','准备什么时候做','预算','意向度(%)','等级','客户状态','是否签单','回访次数','最近回访','回访记录','创建时间','备注'];
   function q(v){ v = v==null?'':String(v); return /[",\n]/.test(v) ? '"'+v.replace(/"/g,'""')+'"' : v; }
   var lines = [head.join(',')];
   customers.forEach(function(c){
     var row = [
       c.name, c.phone, c.town, c.address, c.area, c.floors, c.approval, c.startTime, c.budget,
       c.intention, c.level, c.isValid?'有效':'无效', c.isSigned?'已签单':'未签单',
-      (c.visits||[]).length, c.lastVisitTime||'', c.createTime, c.remark
+      (c.visits||[]).length, c.lastVisitTime||'', formatVisits(c.visits), c.createTime, c.remark
     ].map(q).join(',');
     lines.push(row);
   });
@@ -1352,6 +1376,45 @@ function normalizeCustomer(c){
 function dateStamp(){
   var d = new Date(); function p(n){ return (n<10?'0':'')+n; }
   return d.getFullYear()+p(d.getMonth()+1)+p(d.getDate());
+}
+
+/* ---- 打印客户总表（A4 横向紧凑表格） ---- */
+function renderPrintAll(){
+  var list = customers.slice().sort(function(a,b){
+    return (a.town||'').localeCompare(b.town||'') || (a.name||'').localeCompare(b.name||'');
+  });
+  var html = '<div class="print-title">阳光明妹 · 客户总表</div>' +
+    '<div class="print-sub">共 ' + customers.length + ' 位客户　·　打印时间：' + nowStr() + '</div>' +
+    '<table class="print-table print-all-table"><thead><tr>' +
+    '<th>#</th><th>姓名</th><th>电话</th><th>乡镇</th><th>面积㎡</th><th>层</th><th>等级</th><th>意向%</th><th>审批</th><th>签单</th><th>最近回访</th><th>备注 / 回访记录</th>' +
+    '</tr></thead><tbody>';
+  list.forEach(function(c, i){
+    var v = formatVisits(c.visits);
+    var rk = (c.remark || '') + (v ? ((c.remark ? '\n' : '') + '回访：' + v) : '');
+    html += '<tr>' +
+      '<td>' + (i+1) + '</td>' +
+      '<td>' + esc(c.name) + '</td>' +
+      '<td>' + esc(c.phone) + '</td>' +
+      '<td>' + esc(c.town) + '</td>' +
+      '<td>' + esc(c.area) + '</td>' +
+      '<td>' + esc(c.floors) + '</td>' +
+      '<td>' + esc(c.level) + '</td>' +
+      '<td>' + esc(c.intention) + '</td>' +
+      '<td>' + esc(c.approval) + '</td>' +
+      '<td>' + (c.isSigned ? '✓' : '') + '</td>' +
+      '<td>' + esc(c.lastVisitTime || '') + '</td>' +
+      '<td class="rk">' + esc(rk) + '</td>' +
+      '</tr>';
+  });
+  html += '</tbody></table>';
+  $('printAllArea').innerHTML = html;
+}
+function printAll(){
+  if(!customers.length){ toast('暂无客户可打印'); return; }
+  renderPrintAll();
+  document.body.classList.add('print-all');
+  $('printPageStyle').textContent = '@page{size:A4 landscape;margin:7mm}';
+  window.print();
 }
 
 /* ---- 批量导入 ---- */
